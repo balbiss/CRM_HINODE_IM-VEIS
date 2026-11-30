@@ -573,13 +573,29 @@ export function leadsRouter(io: SocketServer) {
       .where(and(eq(leads.imobiliariaId, imobiliariaId), condicaoBolsao(corretorId, null)));
     return { limite: LIMITE_DIA, porClique: POR_CLIQUE, puxadasHoje, tarefasAtrasadas, disponiveis };
   }
+  /** O corretor já atendeu esse lead alguma vez? (Oka 29/11: "não puxar lead que eu já conversei".)
+   *  O histórico de distribuição importado da v1 veio sem o nome do corretor em muitos casos ("Atribuído
+   *  a corretor"), então além dele conta: mensagem que o corretor mandou, follow-up rodando no nome dele,
+   *  ou ele mesmo ter devolvido/registrado chamada/movido o card. */
+  function jaAtendeu(corretorId: string) {
+    // "in (… union …)" vira uma tabela de hash só: 150 ms contra 1,5 s dos "exists" por lead (10 mil leads no bolsão)
+    return sql`(${leads.id} in (
+      select x.lead_id from (
+      select d.lead_id from distribuicao_log d where d.corretor_id = ${corretorId}
+      union select m.lead_id from mensagens_whatsapp m where m.enviado_por = ${corretorId}
+      union select f.lead_id from followup_execucoes f where f.corretor_id = ${corretorId}
+      union select e.lead_id from eventos_lead e where e.ator_nome = (select p.nome from perfis p where p.id = ${corretorId})
+        and (e.descricao like 'Lead devolvido%' or e.tipo in ('cadencia', 'coluna')
+          or e.descricao like 'Cadência de chamada alterado%' or e.descricao like 'Moveu o card%')
+      ) x where x.lead_id is not null))`;
+  }
   /** Lead que pode ser puxado: sem dono, sem descarte pendente, fora da quarentena, que nunca foi desse corretor. */
   function condicaoBolsao(corretorId: string, cidade: string | null) {
     return and(
       isNull(leads.corretorId), eq(leads.descartePendenteAprovacao, false), eq(leads.importacaoPendente, false),
       sql`coalesce(${leads.iaStatus}::text, '') <> 'atendendo'`,
       cidade ? sql`lower(btrim(translate(${leads.bairroInteresse}, ${COM_ACENTO}, ${SEM_ACENTO}))) = lower(btrim(translate(${cidade}, ${COM_ACENTO}, ${SEM_ACENTO})))` : undefined,
-      sql`not exists (select 1 from distribuicao_log d where d.lead_id = ${leads.id} and d.corretor_id = ${corretorId})`,
+      sql`not ${jaAtendeu(corretorId)}`,
       sql`(${leads.descartadoEm} is null
         or (${leads.motivoDescarte} = 'Sem Resposta' and ${leads.descartadoEm} <= now() - interval '3 days')
         or (${leads.motivoDescarte} = 'Parou de Responder' and ${leads.descartadoEm} <= now() - interval '5 days')
@@ -602,6 +618,14 @@ export function leadsRouter(io: SocketServer) {
     res.json(rows.map(r => ({
       ...r, id: verTudo || r.corretorId === sub ? r.id : null, nome: verTudo || r.corretorId === sub ? r.nome : null,
     })));
+  });
+
+  // Ids dos leads sem dono que quem está logado já atendeu — filtro "esconder os que já atendi" do Bolsão.
+  router.get('/rebatidas/ja-atendi', async (req, res) => {
+    const { imobiliariaId, sub } = req.auth!;
+    const rows = await db.select({ id: leads.id }).from(leads)
+      .where(and(eq(leads.imobiliariaId, imobiliariaId), isNull(leads.corretorId), jaAtendeu(sub)));
+    res.json(rows.map(r => r.id));
   });
 
   router.get('/rebatidas/status', async (req, res) => {

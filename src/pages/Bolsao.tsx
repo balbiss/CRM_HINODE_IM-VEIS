@@ -6,6 +6,7 @@ import { MOTIVOS_DESCARTE_EXTREMO, type Lead } from '../lib/data';
 import { dataHoraCurta } from '../lib/datas';
 import { casaBuscaLead, normalizarBusca } from '../lib/format';
 import type { BolsaoTab } from '../store/appStore';
+import { apiFetch } from '../lib/api';
 
 /** Distribuição de Leads (v1): 6 abas pra dono/gerente; corretor usa o "+ Mais Rebatidas". */
 const norm = (t?: string | null) => (t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -40,6 +41,16 @@ export default function Bolsao() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [visivel, setVisivel] = useState(LOTE);
   const [soRecusas, setSoRecusas] = useState(false);
+  // Oka 29/11: "filtro pra eu não puxar lead que eu já conversei" — esconde os sem dono que quem está
+  // logado já atendeu (servidor junta histórico de distribuição, mensagens, follow-up e devoluções).
+  const token = useAppStore(s => s.token);
+  const [jaAtendi, setJaAtendi] = useState<Set<string>>(new Set());
+  const [esconderMeus, setEsconderMeus] = useState(() => { try { return localStorage.getItem('bolsao-esconder-meus') !== '0'; } catch { return true; } });
+  useEffect(() => { try { localStorage.setItem('bolsao-esconder-meus', esconderMeus ? '1' : '0'); } catch { /* sem storage */ } }, [esconderMeus]);
+  useEffect(() => {
+    if (!isManager || !token) return;
+    apiFetch<string[]>('/api/leads/rebatidas/ja-atendi', token).then(ids => setJaAtendi(new Set(ids))).catch(() => {});
+  }, [isManager, token]);
   useEffect(() => { setSel(new Set()); setVisivel(LOTE); }, [bolsaoTab]);
 
   const tabs: [BolsaoTab, string][] = [
@@ -63,7 +74,7 @@ export default function Bolsao() {
   const porData = (a: Lead, b: Lead) => +new Date(a.criadoEm ?? 0) - +new Date(b.criadoEm ?? 0);
 
   const abas = useMemo(() => {
-    const base = allLeads.filter(filtroTexto);
+    const base = allLeads.filter(l => filtroTexto(l) && !(esconderMeus && jaAtendi.has(l.id)));
     const semDono = base.filter(l => !l.corretorId && !l.descartePendente);
     return {
       novos: semDono.filter(l => !l.descartadoEm && !l.jaTeveCorretor && noPeriodo(l.criadoEm)).sort((a, b) => -porData(a, b)),
@@ -74,7 +85,7 @@ export default function Bolsao() {
       descadastrar: base.filter(l => l.descartadoEm && extremo(l.motivo)).sort((a, b) => +new Date(b.descartadoEm!) - +new Date(a.descartadoEm!)),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allLeads, query, cidade, de, ate, colNovo]);
+  }, [allLeads, query, cidade, de, ate, colNovo, esconderMeus, jaAtendi]);
 
   const hojeOntem = useMemo(() => {
     const ini = new Date(); ini.setHours(0, 0, 0, 0);
@@ -139,6 +150,10 @@ export default function Bolsao() {
           <option value="">Todas as cidades</option>
           {cidadesBolsao.map(c => <option key={c}>{c}</option>)}
         </select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--ink)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={esconderMeus} onChange={e => setEsconderMeus(e.target.checked)} />
+          Esconder os que eu já atendi{jaAtendi.size ? ' (' + jaAtendi.size + ')' : ''}
+        </label>
         {bTab === 'novos' && (
           <>
             <input type="date" value={de} onChange={e => setDe(e.target.value)} style={inp} />
