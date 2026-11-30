@@ -41,6 +41,8 @@ export default function Bolsao() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [visivel, setVisivel] = useState(LOTE);
   const [soRecusas, setSoRecusas] = useState(false);
+  const [distribuindo, setDistribuindo] = useState(false);
+  const toast = useAppStore(s => s.toast);
   // Oka 29/11: "filtro pra eu não puxar lead que eu já conversei" — esconde os sem dono que quem está
   // logado já atendeu (servidor junta histórico de distribuição, mensagens, follow-up e devoluções).
   const token = useAppStore(s => s.token);
@@ -120,7 +122,7 @@ export default function Bolsao() {
         <Cabecalho titulo="Rebatidas" sub="Puxe leads do bolsão pra sua carteira. Eles caem na coluna REBATIDA com contato marcado pra hoje." />
         {puxar}
         <p style={{ fontSize: 12.5, color: 'var(--muted)', maxWidth: 620, lineHeight: 1.6, marginTop: 14 }}>
-          Até 10 por clique e 50 por dia. Só trava se você tiver tarefa atrasada de verdade (contato marcado pra um dia que já passou).
+          Até 10 por clique e 50 por dia, misturados: 4 antigos, 3 de médio prazo e 3 recentes. Só trava se você tiver tarefa atrasada de verdade (contato marcado pra um dia que já passou).
           Nunca volta pra você um lead que já foi seu. Descartados só voltam pro bolsão depois de um tempo: Sem Resposta 3 dias,
           Parou de Responder 5 dias, Sem Interesse e Aprovado/Desistiu 20 dias.
         </p>
@@ -158,6 +160,22 @@ export default function Bolsao() {
           <>
             <input type="date" value={de} onChange={e => setDe(e.target.value)} style={inp} />
             <input type="date" value={ate} onChange={e => setAte(e.target.value)} style={inp} />
+            {/* Oka 30/11: "botão pra distribuir os leads novos de acordo com a roleta" */}
+            <button disabled={distribuindo || abas.novos.length === 0}
+              onClick={() => ask('Distribuir ' + abas.novos.length + ' lead(s) novo(s) pela roleta?',
+                'Cada lead vai pro próximo corretor disponível da roleta, um por um, igual quando o lead chega. Quem não tiver corretor disponível agora continua aqui.',
+                'Distribuir', async () => {
+                  setDistribuindo(true);
+                  try {
+                    const r = await apiFetch<{ total: number; distribuidos: number; semCorretor: number }>('/api/leads/novos/distribuir-roleta', token,
+                      { method: 'POST', body: JSON.stringify({ leadIds: abas.novos.map(l => l.id) }) });
+                    toast(r.distribuidos + ' de ' + r.total + ' lead(s) distribuído(s) pela roleta' + (r.semCorretor ? ' · ' + r.semCorretor + ' ficaram aqui (ninguém disponível na roleta)' : ''));
+                  } catch (e) { toast((e as Error).message || 'Não foi possível distribuir'); }
+                  finally { setDistribuindo(false); }
+                })}
+              style={{ padding: '9px 14px', border: 'none', borderRadius: 8, background: 'var(--olive)', color: '#fff', fontSize: 13, fontWeight: 600, opacity: distribuindo || abas.novos.length === 0 ? 0.5 : 1 }}>
+              {distribuindo ? 'Distribuindo…' : 'Distribuir pela roleta (' + abas.novos.length + ')'}
+            </button>
           </>
         )}
       </div>

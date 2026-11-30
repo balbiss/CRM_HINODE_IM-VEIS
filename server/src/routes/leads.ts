@@ -628,6 +628,28 @@ export function leadsRouter(io: SocketServer) {
     res.json(rows.map(r => r.id));
   });
 
+  // Botão "Distribuir pela roleta" da aba Leads Novos (Oka 30/11): manda pela roleta, um por um, os leads
+  // sem dono que nunca tiveram corretor. Quem não acha ninguém disponível fica onde está (não cai no bolsão).
+  router.post('/novos/distribuir-roleta', requireRole('dono', 'gerente'), async (req, res) => {
+    const { imobiliariaId, nome } = req.auth!;
+    const ids = z.array(z.string().uuid()).max(2000).optional().safeParse(req.body?.leadIds);
+    const pendentes = await db.select({ id: leads.id }).from(leads)
+      .where(and(eq(leads.imobiliariaId, imobiliariaId), isNull(leads.corretorId), isNull(leads.descartadoEm),
+        eq(leads.descartePendenteAprovacao, false), eq(leads.importacaoPendente, false),
+        sql`coalesce(${leads.iaStatus}::text, '') <> 'atendendo'`,
+        sql`${leads.id} not in (select lead_id from distribuicao_log where lead_id is not null)`,
+        ids.success && ids.data?.length ? inArray(leads.id, ids.data) : undefined))
+      .orderBy(asc(leads.criadoEm));
+    let distribuidos = 0;
+    for (const p of pendentes) {
+      if (await distribuirLead(io, imobiliariaId, p.id, { semBolsao: true })) {
+        distribuidos++;
+        registrarEvento(imobiliariaId, p.id, 'roleta', 'Enviado pra roleta pelo botão "Distribuir pela roleta"', nome);
+      }
+    }
+    res.json({ total: pendentes.length, distribuidos, semCorretor: pendentes.length - distribuidos });
+  });
+
   router.get('/rebatidas/status', async (req, res) => {
     const { imobiliariaId, sub } = req.auth!;
     res.json(await statusRebatidas(imobiliariaId, sub));
@@ -653,9 +675,18 @@ export function leadsRouter(io: SocketServer) {
     if (s.puxadasHoje >= LIMITE_DIA) return res.status(409).json({ error: 'Limite diário de ' + LIMITE_DIA + ' rebatidas atingido.', motivo: 'limite' });
     const qtd = Math.min(POR_CLIQUE, LIMITE_DIA - s.puxadasHoje);
     const rebatida = await colunaPorSlug(imobiliariaId, 'rebatida');
-    const candidatos = await db.select({ id: leads.id }).from(leads)
+    // Oka 30/11: lote misturado — 4 antigos, 3 de médio prazo, 3 recentes (por clique de 10). O bolsão
+    // disponível pra ele é dividido em 3 terços pela data de entrada; dos antigos e médios vêm os mais
+    // velhos de cada terço, dos recentes vêm os mais novos.
+    const todos = await db.select({ id: leads.id }).from(leads)
       .where(and(eq(leads.imobiliariaId, imobiliariaId), condicaoBolsao(alvoId, cidade)))
-      .orderBy(asc(leads.criadoEm)).limit(qtd);
+      .orderBy(asc(leads.criadoEm));
+    let candidatos = todos;
+    if (todos.length > qtd) {
+      const t = Math.floor(todos.length / 3);
+      const qAnt = Math.round(qtd * 0.4), qRec = Math.round(qtd * 0.3), qMed = qtd - qAnt - qRec;
+      candidatos = [...todos.slice(0, qAnt), ...todos.slice(t, t + qMed), ...todos.slice(todos.length - qRec)];
+    }
     const agora = new Date();
     const puxados: (typeof leads.$inferSelect)[] = [];
     for (const c of candidatos) {
