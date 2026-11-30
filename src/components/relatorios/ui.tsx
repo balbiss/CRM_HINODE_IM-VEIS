@@ -24,7 +24,7 @@ export function nomeEtapa(t: string) {
 /** Funil completo: etapas com lead em linhas grandes (barra no fundo, número em destaque, clicáveis),
  *  etapas zeradas numa fileira compacta e a venda separada no fim. */
 export function Funil({ etapas, venda, total, onClick }: {
-  etapas: { chave: string; nome: string; n: number }[];
+  etapas: { chave: string; nome: string; n: number; grupo?: string }[];
   venda: number; total: number; onClick: (chave: string, nome: string) => void;
 }) {
   const comLead = etapas.filter(e => e.n > 0);
@@ -44,7 +44,15 @@ export function Funil({ etapas, venda, total, onClick }: {
   if (!total && !venda) return <p style={vazioTxt}>Nenhum lead no período.</p>;
   return (
     <div style={{ display: 'grid', gap: 7, gridTemplateColumns: 'minmax(0, 1fr)' }}>
-      {comLead.map(e => <Linha key={e.chave} chave={e.chave} nome={e.nome} n={e.n} />)}
+      {comLead.map((e, i) => (
+        <div key={e.chave} style={{ display: 'grid', gap: 4, gridTemplateColumns: 'minmax(0, 1fr)' }}>
+          {/* grupos do funil (Oka 20/11): Entrada, Atendimento, Comercial, Crédito Caixa, Encerrados */}
+          {e.grupo && e.grupo !== comLead[i - 1]?.grupo && (
+            <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--muted)', marginTop: i ? 8 : 0 }}>{e.grupo}</span>
+          )}
+          <Linha chave={e.chave} nome={e.nome} n={e.n} />
+        </div>
+      ))}
       <div style={{ borderTop: '1px dashed var(--line)', margin: '5px 0 3px' }} />
       <Linha chave="venda" nome="Venda fechada no período" n={venda} final />
       {zeradas.length > 0 && (

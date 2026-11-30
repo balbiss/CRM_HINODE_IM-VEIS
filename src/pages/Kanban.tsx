@@ -9,7 +9,7 @@ import { css } from '../lib/css';
 import { CardTagBar } from '../components/CardTagBar';
 import { ChatAvatar } from '../components/ChatAvatar';
 import { foraDoKanban, perfilAtivo, nomeNaLista } from '../lib/remoteLeads';
-import { Flame, Snowflake, Sun, Phone } from 'lucide-react';
+import { Flame, Snowflake, Sun, Phone, Bot } from 'lucide-react';
 
 type ViewMode = 'kanban' | 'lista';
 const corDaColuna = (slug: string | null) => (slug === 'venda' ? 'var(--olive)' : slug === 'novo' || slug === 'rebatida' ? 'var(--muted)' : 'var(--terra)');
@@ -69,6 +69,11 @@ export default function Kanban() {
   const canais = useMemo(() => [...new Set(allLeads.map(l => l.canal).filter(Boolean))].sort(), [allLeads]);
   // Prazo do próximo contato (gerente 11-09): só atrasados / só os de hoje — igual à tela de Tarefas, no Kanban
   const [kbPrazo, setKbPrazo] = useState<'' | 'atrasados' | 'hoje'>('');
+  // Oka 30/11: o follow-up automático não é mais coluna — é a etiqueta FOLLOW UP AUT no card (robô rodando)
+  const execucoesFollowup = useAppStore(s => s.execucoesFollowup);
+  const comRobo = useMemo(() => new Set(execucoesFollowup.filter(e => e.status === 'ativa').map(e => e.leadId)), [execucoesFollowup]);
+  const [esconderRobo, setEsconderRobo] = useState(() => { try { return localStorage.getItem('kanban-esconder-robo') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('kanban-esconder-robo', esconderRobo ? '1' : '0'); } catch { /* sem storage */ } }, [esconderRobo]);
   const filtroAtivo = (isManager && kbCorretor !== 'Todos os corretores') || !!kbTag || !!filterCanal || !!kbPrazo;
 
   const aplicarVisao = (v: VisaoSalva) => {
@@ -128,17 +133,17 @@ export default function Kanban() {
       const agora = Date.now();
       const fimDoDia = new Date(); fimDoDia.setHours(23, 59, 59, 999);
       // lead com o robô de follow-up rodando não conta (igual Tarefas)
-      const colFollow = colunas.find(c => c.slug === 'followup_auto')?.id;
       base = base.filter(l => {
-        if (!l.proximoContatoEm || l.colunaId === colFollow) return false;
+        if (!l.proximoContatoEm || comRobo.has(l.id)) return false;
         const t = +new Date(l.proximoContatoEm);
         return kbPrazo === 'atrasados' ? t < agora : t >= agora && t <= +fimDoDia;
       });
     }
+    if (esconderRobo) base = base.filter(l => !comRobo.has(l.id));
     const q = query.trim().toLowerCase();
     if (q) base = filtrarBuscaLeads(base, q);
     return base;
-  }, [allLeads, isManager, kbCorretor, meNome, filterCanal, kbTag, query, kbPrazo, colunas]);
+  }, [allLeads, isManager, kbCorretor, meNome, filterCanal, kbTag, query, kbPrazo, colunas, comRobo, esconderRobo]);
   // trocou o filtro: lead marcado que saiu da tela deixa de estar marcado (não transfere o que não se vê)
   useEffect(() => {
     setSel(prev => {
@@ -234,6 +239,10 @@ export default function Kanban() {
               <option value="atrasados">Atrasados</option>
               <option value="hoje">Para hoje</option>
             </select>
+            <label title='Esconde os leads com o follow-up automático rodando (etiqueta FOLLOW UP AUT)' style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', border: '1px solid ' + (esconderRobo ? 'var(--terra)' : 'var(--line)'), borderRadius: 8, background: esconderRobo ? 'var(--terraSoft)' : 'var(--card)', fontSize: 13, color: esconderRobo ? 'var(--terra)' : 'var(--ink)', fontWeight: esconderRobo ? 600 : 400, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+              <input type='checkbox' checked={esconderRobo} onChange={e => setEsconderRobo(e.target.checked)} />
+              Esconder com automação ativa{comRobo.size ? ' (' + comRobo.size + ')' : ''}
+            </label>
             <select
               value=""
               onChange={e => {
@@ -441,6 +450,11 @@ export default function Kanban() {
                               </span>
                             )}
                             <span style={{ display: 'block', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{l.nome}</span>
+                            {comRobo.has(l.id) && (
+                              <span title='Follow-up automático rodando neste lead' style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 3, fontSize: 9.5, fontWeight: 800, letterSpacing: '.05em', padding: '2px 7px', borderRadius: 20, background: 'rgba(124,58,237,.12)', color: '#6D28D9', whiteSpace: 'nowrap' }}>
+                                <Bot size={11} strokeWidth={2.4} /> FOLLOW UP AUT
+                              </span>
+                            )}
                             {/* dono 11-09: telefone no card como na v1; corretor não precisa do próprio nome (só vê os dele) */}
                             {isManager && (
                               <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--muted)', marginTop: 2, minWidth: 0 }}>
@@ -462,7 +476,7 @@ export default function Kanban() {
                             )}
                             {/* dono 13/11: em TAREFAS e FOLLOW-UP o card mostra em qual chamada da cadência está, e dá pra
                                 registrar a chamada direto daqui (igual à v1) */}
-                            {(c.slug === 'atend' || c.slug === 'followup' || c.slug === 'followup_auto') && (
+                            {(c.slug === 'atend' || comRobo.has(l.id)) && (
                               <span onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()} style={{ display: 'block', marginTop: 4 }}>
                                 <select value={l.cadenciaChamada ?? 0} title='Cadência de chamada — escolha pra registrar'
                                   onChange={e => void registrarCadencia(l.id, Number(e.target.value))}

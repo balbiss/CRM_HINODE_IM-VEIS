@@ -409,7 +409,7 @@ function criarServidor(perfil: Perfil) {
           select coalesce(c.titulo, 'Sem coluna') as coluna, count(*)::int as n from leads l left join colunas_kanban c on c.id = l.coluna_id
           where l.corretor_id = p.id and l.descartado_em is null group by 1) z) as por_coluna,
         (select count(*) from leads l left join colunas_kanban c on c.id = l.coluna_id
-          where l.corretor_id = p.id and l.descartado_em is null and coalesce(c.slug, '') <> 'followup_auto'
+          where l.corretor_id = p.id and l.descartado_em is null and l.id not in (select e.lead_id from followup_execucoes e where e.status = 'ativa')
             and l.proximo_contato_em < now())::int as tarefas_atrasadas
       from perfis p where p.imobiliaria_id = ${I} and p.removido_em is null and not p.bloqueado
       order by case p.role when 'dono' then 0 when 'gerente' then 1 else 2 end, p.nome`);

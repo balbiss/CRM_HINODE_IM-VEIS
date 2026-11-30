@@ -428,6 +428,13 @@
       "when": 1795052538591,
       "tag": "0060_base_conhecimento",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796047976655,
+      "tag": "0061_followup_sem_coluna",
+      "breakpoints": true
     }
   ]
 }

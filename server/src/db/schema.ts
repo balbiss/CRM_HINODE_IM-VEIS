@@ -896,6 +896,10 @@ export const leadEtapas = pgTable('lead_etapas', {
   leadId: uuid('lead_id').notNull().references(() => leads.id, { onDelete: 'cascade' }),
   colunaId: uuid('coluna_id').references(() => colunasKanban.id, { onDelete: 'set null' }),
   corretorId: uuid('corretor_id').references(() => perfis.id, { onDelete: 'set null' }),
+  // de qual coluna o lead saiu (gravado pelo próprio trigger) e quem mexeu: 'corretor', 'automacao'
+  // (robô do follow-up), 'webhook' (cliente respondeu), 'rebatida', 'migracao'; null = sistema/roleta.
+  colunaAnteriorId: uuid('coluna_anterior_id'),
+  origem: text('origem'),
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
 }, table => ({
   imobDataIdx: index('lead_etapas_imob_data_idx').on(table.imobiliariaId, table.criadoEm),
@@ -909,6 +913,10 @@ export const distribuicaoLog = pgTable('distribuicao_log', {
   corretorId: uuid('corretor_id').notNull().references(() => perfis.id, { onDelete: 'cascade' }),
   origem: text('origem').notNull(),
   roletaId: uuid('roleta_id'),
+  // rebatida puxada: os leads do mesmo clique têm o mesmo lote; etapa_origem = de onde saiu do bolsão
+  // (motivo do descarte, ou a coluna se não era descartado). Oka 20/11 (log_rebatidas).
+  lote: uuid('lote'),
+  etapaOrigem: text('etapa_origem'),
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
 }, table => ({
   // 124 mil linhas vindas da v1: "já teve corretor" / "+ Mais Rebatidas" consultam por lead e corretor

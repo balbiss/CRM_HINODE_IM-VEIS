@@ -21,6 +21,7 @@ import {
 } from '../db/schema.js';
 import { registrarEvento } from './eventos.js';
 import { criativoParaLead } from './criativos.js';
+import { comOrigem } from './origemEtapa.js';
 
 type Exec = typeof followupExecucoes.$inferSelect;
 type Passo = typeof followupPassos.$inferSelect;
@@ -166,16 +167,30 @@ async function corretorConectado(imobiliariaId: string, corretorId: string) {
   return !!s;
 }
 
-/** Execução saiu do 'ativo' (menos "parado_lead"): o card volta da coluna FOLLOW-UP AUTOMÁTICO pra
- *  TAREFAS com próximo contato pra hoje (mantém data futura que o corretor já marcou). */
-async function devolverPraTarefas(io: SocketServer, ex: Exec) {
-  const [colFollow, colTarefas] = await Promise.all([colunaPorSlug(ex.imobiliariaId, 'followup_auto'), colunaPorSlug(ex.imobiliariaId, 'atend')]);
-  if (!colFollow || !colTarefas) return;
+/** Execução saiu do 'ativo' (menos "parado_lead"). Desde 30/11 o robô não tira mais o lead da etapa
+ *  (o "FOLLOW UP AUT" é só uma etiqueta no card), então quando ele para:
+ *  - cliente respondeu e o lead está em LEAD NOVO ou REBATIDA → vai pra TAREFAS (Oka, item 3);
+ *  - nos outros casos o card fica onde está (um "ok" em Cobrar Doc não bagunça o funil).
+ *  Em todos, o próximo contato vira hoje (mantém data futura que o corretor já marcou), pra aparecer
+ *  nas tarefas do corretor. */
+async function devolverPraTarefas(io: SocketServer, ex: Exec, respondeu = false) {
+  const [colNovo, colReb, colTarefas] = await Promise.all([
+    colunaPorSlug(ex.imobiliariaId, 'novo'), colunaPorSlug(ex.imobiliariaId, 'rebatida'), colunaPorSlug(ex.imobiliariaId, 'atend'),
+  ]);
   const agora = new Date();
-  const r = await db.update(leads).set({
-    colunaId: colTarefas, entrouNaColunaEm: agora,
-    proximoContatoEm: sql`case when ${leads.proximoContatoEm} is null or ${leads.proximoContatoEm} < now() then now() else ${leads.proximoContatoEm} end`,
-  }).where(and(eq(leads.id, ex.leadId), eq(leads.colunaId, colFollow), isNotNull(leads.corretorId))).returning({ id: leads.id });
+  const proximo = sql`case when ${leads.proximoContatoEm} is null or ${leads.proximoContatoEm} < now() then now() else ${leads.proximoContatoEm} end`;
+  const entrada = [colNovo, colReb].filter(Boolean) as string[];
+  const vaiPraTarefas = respondeu && colTarefas && entrada.length;
+  const r = await comOrigem(respondeu ? 'webhook' : 'automacao', async tx => {
+    if (vaiPraTarefas) {
+      const movido = await tx.update(leads).set({ colunaId: colTarefas, entrouNaColunaEm: agora, proximoContatoEm: proximo })
+        .where(and(eq(leads.id, ex.leadId), inArray(leads.colunaId, entrada), isNotNull(leads.corretorId), isNull(leads.descartadoEm)))
+        .returning({ id: leads.id });
+      if (movido.length) return movido;
+    }
+    return tx.update(leads).set({ proximoContatoEm: proximo })
+      .where(and(eq(leads.id, ex.leadId), isNotNull(leads.corretorId), isNull(leads.descartadoEm))).returning({ id: leads.id });
+  });
   if (r.length) await emitirLead(io, ex.imobiliariaId, ex.leadId);
 }
 
@@ -190,7 +205,7 @@ async function finalizar(io: SocketServer, ex: Exec, resultado: string, motivo: 
   if (opts.log !== null) {
     registrarEvento(ex.imobiliariaId, ex.leadId, 'followup', opts.log ?? ('Follow-up "' + await nomeFluxo(ex.fluxoId) + '" encerrado: ' + motivo + '.'), null);
   }
-  if (resultado !== 'parado_lead') await devolverPraTarefas(io, ex);
+  if (resultado !== 'parado_lead') await devolverPraTarefas(io, ex, resultado === 'respondeu');
   avisarMudou(io, ex.imobiliariaId, ex.leadId);
   return true;
 }
@@ -210,9 +225,14 @@ interface IniciarOpts {
 
 /** v1 followup_iniciar_interno: precisa de corretor, fluxo ativo com passo e nenhum robô rodando. */
 export async function iniciarFollowup(io: SocketServer, opts: IniciarOpts): Promise<{ ok: boolean; motivo?: string; id?: string }> {
-  const [lead] = await db.select({ id: leads.id, corretorId: leads.corretorId, imobiliariaId: leads.imobiliariaId, colunaId: leads.colunaId })
+  const [lead] = await db.select({ id: leads.id, corretorId: leads.corretorId, imobiliariaId: leads.imobiliariaId, colunaId: leads.colunaId, descartadoEm: leads.descartadoEm })
     .from(leads).where(eq(leads.id, opts.leadId)).limit(1);
   if (!lead) return { ok: false, motivo: 'Lead não encontrado.' };
+  // descartado / LEAD DESCADASTRAR: robô travado, não religa (Oka 20/11)
+  if (lead.descartadoEm) return { ok: false, motivo: 'Lead descartado — o follow-up não pode ser ligado.' };
+  if (lead.colunaId && lead.colunaId === await colunaPorSlug(lead.imobiliariaId, 'descadastrar')) {
+    return { ok: false, motivo: 'Lead em DESCADASTRAR — o follow-up não pode ser ligado.' };
+  }
   const corretorId = lead.corretorId ?? opts.corretorId;
   if (!corretorId) return { ok: false, motivo: 'Lead sem corretor — não dá pra iniciar follow-up.' };
   const [fluxo] = await db.select().from(followupFluxos).where(eq(followupFluxos.id, opts.fluxoId)).limit(1);
@@ -238,12 +258,7 @@ export async function iniciarFollowup(io: SocketServer, opts: IniciarOpts): Prom
   registrarEvento(lead.imobiliariaId, lead.id, 'followup', 'Follow-up "' + fluxo.nome + '" iniciado'
     + (opts.automatico ? ' automaticamente' : '') + (inicio > 0 ? ' a partir do passo ' + (inicio + 1) : '')
     + ' (' + passos.length + ' passo(s)).', opts.ator ?? null);
-  // card vai pra coluna FOLLOW-UP AUTOMÁTICO enquanto o robô roda
-  const colFollow = await colunaPorSlug(lead.imobiliariaId, 'followup_auto');
-  if (colFollow && lead.colunaId !== colFollow) {
-    await db.update(leads).set({ colunaId: colFollow, entrouNaColunaEm: agora }).where(eq(leads.id, lead.id));
-    await emitirLead(io, lead.imobiliariaId, lead.id);
-  }
+  // desde 30/11 o card NÃO muda de coluna: fica na etapa dele com a etiqueta "FOLLOW UP AUT"
   avisarMudou(io, lead.imobiliariaId, lead.id);
   return { ok: true, id: ex.id };
 }
@@ -306,7 +321,7 @@ export async function encerrarPorLead(io: SocketServer, imobiliariaId: string, l
   try {
     const ex = await execucaoAtiva(leadId);
     if (!ex) return;
-    const tirouDaColuna = /coluna|cadência|cadencia/i.test(motivo);
+    const tirouDaColuna = /coluna|etapa|cadência|cadencia/i.test(motivo);
     await finalizar(io, ex, tirouDaColuna ? 'pausado_corretor' : 'parado_lead', motivo, {
       pausa: tirouDaColuna,
       log: tirouDaColuna
@@ -592,17 +607,17 @@ async function registrarEnvio(io: SocketServer, ex: Exec, texto: string, waMessa
   const exFim = { ...ex, passoAtual: ex.passoAtual + 1 };
   if (fluxo?.aoEsgotar === 'descartar') {
     const rebatida = await colunaPorSlug(ex.imobiliariaId, 'rebatida');
-    await db.update(leads).set({
+    await comOrigem('automacao', tx => tx.update(leads).set({
       corretorId: null, colunaId: rebatida ?? undefined, motivoDescarte: fluxo.motivoDescarteEsgotar, descartadoPor: ex.corretorId,
       descartadoEm: agora, proximoContatoEm: null, dataVisita: null, ultimaAcaoEm: agora, entrouNaColunaEm: agora,
-    }).where(and(eq(leads.id, ex.leadId), isNull(leads.descartadoEm), eq(leads.corretorId, ex.corretorId!)));
+    }).where(and(eq(leads.id, ex.leadId), isNull(leads.descartadoEm), eq(leads.corretorId, ex.corretorId!))));
     await finalizar(io, exFim, 'concluido', 'esgotado sem resposta -> lead descartado', {
       log: 'Follow-up "' + fluxo.nome + '": ' + passos.length + ' de ' + passos.length + ' passo(s) enviado(s) sem resposta. Lead descartado automaticamente (motivo: ' + fluxo.motivoDescarteEsgotar + ').',
     });
     await emitirLead(io, ex.imobiliariaId, ex.leadId);
   } else if (fluxo?.aoEsgotar === 'mover' && fluxo.aoEsgotarColunaId) {
     await finalizar(io, exFim, 'parado_lead', 'concluído sem resposta', { log: 'Follow-up "' + fluxo.nome + '" concluído: ' + passos.length + ' passo(s) enviado(s), sem resposta do cliente.' });
-    await db.update(leads).set({ colunaId: fluxo.aoEsgotarColunaId, entrouNaColunaEm: agora }).where(eq(leads.id, ex.leadId));
+    await comOrigem('automacao', tx => tx.update(leads).set({ colunaId: fluxo.aoEsgotarColunaId!, entrouNaColunaEm: agora }).where(eq(leads.id, ex.leadId)));
     await emitirLead(io, ex.imobiliariaId, ex.leadId);
   } else {
     await finalizar(io, exFim, 'concluido', 'concluído sem resposta', {

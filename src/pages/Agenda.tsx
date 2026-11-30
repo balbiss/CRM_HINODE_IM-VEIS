@@ -77,7 +77,9 @@ export default function Agenda() {
   const [form, setForm] = useState<null | { id?: string; titulo: string; tipo: string; data: string; hora: string; local: string; observacao: string }>(null);
   const [verComp, setVerComp] = useState<Compromisso | null>(null);
 
-  const colFollow = colunas.find(c => c.slug === 'followup_auto')?.id;
+  // lead com o follow-up automático rodando não vira tarefa de contato (antes: coluna FOLLOW-UP AUTOMÁTICO)
+  const execucoesFollowup = useAppStore(s => s.execucoesFollowup);
+  const colFollow = useMemo(() => new Set(execucoesFollowup.filter(e => e.status === 'ativa').map(e => e.leadId)), [execucoesFollowup]);
   const meus = (l: Lead) => isManager ? (!filtroCorretor || l.corretorId === filtroCorretor) : l.corretor === meNome;
   const ativos = useMemo(() => leads.filter(l => l.corretorId && !foraDoKanban(l) && !(l.dataFechamento && !l.vendaPendente) && meus(l)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,7 +90,7 @@ export default function Agenda() {
     for (const l of ativos) {
       if (l.dataVisita) out.push({ id: 'v' + l.id, quando: l.dataVisita, tipo: 'visita', titulo: (l.tipoVisita || 'VISITA') + ' · ' + l.nome, sub: (isManager ? l.corretor + ' · ' : '') + (ROTULO_STATUS[l.statusVisita || 'AGENDADA'] ?? l.statusVisita), leadId: l.id, lead: l });
       // lead com o robô rodando não entra nas tarefas (quem cuida dele é o follow-up)
-      if (l.proximoContatoEm && l.colunaId !== colFollow) out.push({ id: 'c' + l.id, quando: l.proximoContatoEm, tipo: 'contato', titulo: l.nome, sub: (isManager ? l.corretor + ' · ' : '') + (colunas.find(c => c.id === l.colunaId)?.titulo ?? ''), leadId: l.id, lead: l });
+      if (l.proximoContatoEm && !colFollow.has(l.id)) out.push({ id: 'c' + l.id, quando: l.proximoContatoEm, tipo: 'contato', titulo: l.nome, sub: (isManager ? l.corretor + ' · ' : '') + (colunas.find(c => c.id === l.colunaId)?.titulo ?? ''), leadId: l.id, lead: l });
     }
     for (const v of equipe) {
       if (!v.dataVisita || v.corretorId === me?.id) continue; // as minhas já vieram dos meus leads

@@ -34,13 +34,15 @@ interface RelV1 {
   temperatura: { quente: number; morno: number; frio: number };
   origens: { origem: string; n: number }[];
   etapas: { slug: string; nome: string }[];
-  funil: { colunaId: string; titulo: string; slug: string | null; n: number }[];
+  funil: { colunaId: string; titulo: string; slug: string | null; grupo?: string; n: number }[];
   ranking: LinhaRanking[];
   campanhas: { campanha: string; leads: number; responderam: number; agendado: number; visitou: number; credito: number; restricao: number;
     descadastrado: number; ruins: number; vendas: number; gasto: number | null; taxaAprovacaoCredito: number | null; custoPorLead: number | null; cac: number | null }[];
   motivos: { motivo: string; n: number }[];
   followup: { porCorretor: { corretor: string; entraram: number; responderam: number; corretor_parou: number; rodando: number }[]; respostaPorPasso: { passo: number; n: number }[] };
   rebatidasHoje: { corretor: string; n: number }[];
+  rebatidas?: { porCorretor: { corretor: string; corretor_id: string; puxadas: number; cliques: number; agendado: number; aprovado: number }[]; porOrigem: { origem: string; n: number }[] };
+  automacao?: { coluna: string; n: number }[];
 }
 type LeadLista = { id: string; nome: string; telefone: string | null; corretor: string | null };
 
@@ -255,7 +257,7 @@ export default function Relatorios() {
           <Secao rotulo="02" titulo="Funil e etapas" desc="Clique numa barra ou fatia para ver os leads e abrir o card.">
             <Painel titulo="Funil completo" desc={`Dos ${r.leads} lead${r.leads === 1 ? '' : 's'} do período, quantos estão ou já passaram por cada etapa do Kanban. Clique numa etapa para ver os leads.`}>
               <Funil total={r.leads} venda={r.vendas}
-                etapas={v1.funil.filter(f => f.slug !== 'venda').map(f => ({ chave: f.colunaId, nome: nomeEtapa(f.titulo), n: f.n }))}
+                etapas={v1.funil.filter(f => f.slug !== 'venda').map(f => ({ chave: f.colunaId, nome: nomeEtapa(f.titulo), n: f.n, grupo: f.grupo }))}
                 onClick={(chave, nome) => abrirLista(chave === 'venda' ? 'Vendas do período' : nome, chave, 'passou')} />
             </Painel>
             <div style={grid2}>
@@ -364,6 +366,38 @@ export default function Relatorios() {
                 </div>
               </Painel>
             )}
+
+            {/* Oka 20/11: esforço de rebatida por corretor e quanto disso virou Agendado/Aprovado */}
+            <Painel titulo="Rebatidas puxadas por corretor" semPadding
+              desc='Cada clique no "+ Mais Rebatidas" no período. Agendado/Aprovado = desses leads, quantos chegaram depois a essa etapa (mesmo que tenham saído dela).'>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead><tr>
+                    <th style={{ ...th, textAlign: 'left' }}>Corretor</th>
+                    {['Puxadas', 'Cliques', 'Chegaram a Agendado', 'Chegaram a Aprovado', 'Conv. Agendado', 'Conv. Aprovado'].map(t => <th key={t} style={th}>{t}</th>)}
+                  </tr></thead>
+                  <tbody>
+                    {!v1.rebatidas?.porCorretor.length && <tr><td colSpan={7} style={{ ...td, textAlign: 'center', color: 'var(--muted)' }}>Ninguém puxou rebatida no período.</td></tr>}
+                    {v1.rebatidas?.porCorretor.map(x => (
+                      <tr key={x.corretor_id}>
+                        <td style={{ ...td, textAlign: 'left', fontWeight: 600 }}>{x.corretor}</td>
+                        <td style={{ ...td, fontWeight: 700 }}>{x.puxadas}</td>
+                        <td style={td}>{x.cliques}</td>
+                        <td style={td}>{x.agendado}</td>
+                        <td style={{ ...td, color: x.aprovado ? 'var(--olive)' : undefined, fontWeight: x.aprovado ? 700 : undefined }}>{x.aprovado}</td>
+                        <td style={td}>{pct1(x.agendado, x.puxadas)}</td>
+                        <td style={td}>{pct1(x.aprovado, x.puxadas)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {!!v1.rebatidas?.porOrigem.length && (
+                <p style={{ ...vazioTxt, fontSize: 12, padding: '10px 14px', textAlign: 'left' }}>
+                  De onde saíram: {v1.rebatidas.porOrigem.map(o => o.origem + ' (' + o.n + ')').join(' · ')}
+                </p>
+              )}
+            </Painel>
 
             <div style={grid2}>
               <Painel titulo="Recusas da roleta" desc="Quem recusou o lead ou deixou o tempo acabar, e para quem ele foi depois.">
@@ -481,6 +515,9 @@ export default function Relatorios() {
                 {v1.followup.respostaPorPasso.length > 0 && (
                   <p style={{ ...vazioTxt, fontSize: 12, padding: '10px 14px' }}>Em qual mensagem o cliente mais responde: {v1.followup.respostaPorPasso.map(p => p.passo + 'ª (' + p.n + ')').join(' · ')}</p>
                 )}
+              </Painel>
+              <Painel titulo="Automação ativa agora" desc="Informativo: leads com o follow-up automático rodando neste momento, pela coluna em que estão. Não entra no funil.">
+                <BarrasH vazio="Nenhum lead com o follow-up rodando agora." dados={(v1.automacao ?? []).map(a => ({ nome: nomeEtapa(a.coluna), valor: a.n }))} />
               </Painel>
               <Painel titulo="Por que os leads são devolvidos" desc="Motivo escolhido no descarte + desqualificações do Agente de IA.">
                 <BarrasH larguraRotulo={190} vazio="Nenhuma devolução no período." dados={v2.motivosDescarte.map(m => ({ nome: m.motivo, valor: m.qtd }))} />

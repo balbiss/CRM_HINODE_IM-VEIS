@@ -13,8 +13,22 @@ import { lerFiltro, condLead, condPorLead, origem, type FiltroRel } from '../lib
  *  Venda conta pelo mês em que fechou (data_fechamento), não pelo mês em que o lead chegou. */
 const ETAPAS: [string, string][] = [
   ['novo', 'Novos'], ['rebatida', 'Rebatidas'], ['visita', 'Agendado'], ['visitou', 'Visitou'], ['cobrar_doc', 'Cobrar Doc'],
-  ['pendente', 'Pendente'], ['credito', 'Análise de Crédito'], ['restricao', 'Restrição'], ['aprovado', 'Aprovado'], ['fid', 'FID'],
+  ['pendente', 'Pendente'], ['credito', 'Análise de Crédito'], ['aprovado', 'Aprovado'], ['fid', 'FID'], ['restricao', 'Restrição'],
 ];
+/** Ordem e grupos do funil (Oka 20/11). Coluna fora daqui (Venda, Descarte, colunas criadas à mão)
+ *  aparece no fim, em "Outras". */
+const GRUPOS: [string, string[]][] = [
+  ['Entrada', ['novo', 'rebatida']],
+  ['Atendimento', ['atend', 'conversando']],
+  ['Comercial', ['visita', 'visitou']],
+  ['Crédito Caixa', ['cobrar_doc', 'pendente', 'credito', 'aprovado', 'fid']],
+  ['Encerrados / Inativos', ['reprovado', 'restricao', 'futuros', 'parou', 'descadastrar']],
+];
+const ORDEM_FUNIL = GRUPOS.flatMap(([g, ss]) => ss.map(s => [s, g] as const));
+const grupoDe = (slug: string | null) => ORDEM_FUNIL.find(([s]) => s === slug)?.[1] ?? 'Outras';
+const posFunil = (slug: string | null) => { const i = ORDEM_FUNIL.findIndex(([s]) => s === slug); return i < 0 ? 999 : i; };
+/** Mesmo telefone conta uma vez só (Oka 20/11: "lead único"). Sem telefone, conta o próprio lead. */
+const UNICO = sql`coalesce(nullif(right(regexp_replace(coalesce(l.telefone, ''), '\\D', '', 'g'), 11), ''), l.id::text)`;
 const RUINS = ['Sem Interesse (Renda Baixa)', 'Descadastrar (Outra Região)', 'Descadastrar (Número Errado)', 'Contato Errado', 'Descadastrar (Idoso)'];
 const EXTREMO = '^(Descadastrar|Já Comprou|Contato Errado)';
 const dataRe = /^\d{4}-\d{2}-\d{2}$/;
@@ -77,9 +91,9 @@ export function relatoriosOkaRouter() {
 
     // 1) cartões + leads novos (renda) + temperatura — tudo sobre os leads que chegaram no período
     const [resumo] = await db.execute(sql`
-      select count(*)::int as leads,
-        count(*) filter (where ${ehCampanha})::int as campanha,
-        count(*) filter (where not ${ehCampanha} and ${ehWhats})::int as whatsapp,
+      select count(distinct ${UNICO})::int as leads,
+        count(distinct ${UNICO}) filter (where ${ehCampanha})::int as campanha,
+        count(distinct ${UNICO}) filter (where not ${ehCampanha} and ${ehWhats})::int as whatsapp,
         round((avg(extract(epoch from (l.primeiro_contato_em - l.criado_em)) / 60) filter (where l.primeiro_contato_em > l.criado_em))::numeric, 0)::float as sla_min,
         count(*) filter (where l.primeiro_contato_em is not null)::int as responderam,
         round((avg(l.renda_declarada) filter (where l.renda_declarada > 0))::numeric, 0)::float as renda_media,
@@ -98,7 +112,8 @@ export function relatoriosOkaRouter() {
       ? (await db.execute(sql`select ${sql.join(cols.map((c, i) => sql`count(*) filter (where ${passouCol(c)})::int as ${sql.raw('c' + i)}`), sql`, `)}
           from leads l where ${base} and ${noPeriodo} ${fLead}`) as any[])[0]
       : {};
-    const funil = cols.map((c, i) => ({ colunaId: c.id, titulo: c.titulo, slug: c.slug, n: Number(funilQ?.['c' + i] ?? 0) }));
+    const funil = cols.map((c, i) => ({ colunaId: c.id, titulo: c.titulo, slug: c.slug, grupo: grupoDe(c.slug), n: Number(funilQ?.['c' + i] ?? 0) }))
+      .map((f, i) => ({ f, i })).sort((a, b) => posFunil(a.f.slug) - posFunil(b.f.slug) || a.i - b.i).map(x => x.f);
 
     // 3) leads do período por etapa ATUAL (renda e status) — também alimenta "Status do funil"
     const porEtapa = await db.execute(sql`
@@ -229,6 +244,32 @@ export function relatoriosOkaRouter() {
         and d.criado_em >= (date_trunc('day', now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo')
         and not (d.motivo ~ ${EXTREMO}) ${fDesc} group by 1 order by 2 desc`);
 
+    // 8) Rebatidas puxadas por corretor (Oka 20/11): cada clique no "+ Mais Rebatidas" no período e quantos
+    // desses leads chegaram depois a Agendado e a Aprovado — mesmo que tenham saído dessas etapas.
+    const fReb = sql`${corretor ? sql`and d.corretor_id = ${corretor}` : sql``} ${condPorLead('d.lead_id', F)}`;
+    const chegou = (slugs: string[]) => sql`exists (select 1 from lead_etapas le join colunas_kanban c on c.id = le.coluna_id
+      where le.lead_id = d.lead_id and le.criado_em >= d.criado_em and c.slug in (${sql.join(slugs.map(s => sql`${s}`), sql`, `)}))`;
+    const rebatidasQ = await db.execute(sql`
+      select coalesce(p.nome, '—') as corretor, d.corretor_id, count(*)::int as puxadas,
+        count(distinct coalesce(d.lote::text, d.corretor_id::text || to_char(d.criado_em, 'YYYYMMDDHH24MI')))::int as cliques,
+        count(*) filter (where ${chegou(['visita', 'visitou', 'fid'])})::int as agendado,
+        count(*) filter (where ${chegou(['aprovado', 'fid', 'venda'])})::int as aprovado
+      from distribuicao_log d left join perfis p on p.id = d.corretor_id
+      where d.imobiliaria_id = ${I} and d.origem = 'rebatida-puxada'
+        and d.criado_em >= ${de}::timestamptz and d.criado_em < ${ate}::timestamptz ${fReb}
+      group by 1, 2 order by 3 desc`);
+    const rebOrigemQ = await db.execute(sql`select coalesce(d.etapa_origem, 'Antes do registro de origem') as origem, count(*)::int as n
+      from distribuicao_log d where d.imobiliaria_id = ${I} and d.origem = 'rebatida-puxada'
+        and d.criado_em >= ${de}::timestamptz and d.criado_em < ${ate}::timestamptz ${fReb}
+      group by 1 order by 2 desc limit 12`);
+
+    // 9) Indicador de automação: leads com o follow-up rodando AGORA, por coluna (não entra no funil)
+    const autoQ = await db.execute(sql`select coalesce(c.titulo, 'Sem coluna') as coluna, c.slug, count(*)::int as n
+      from followup_execucoes e join leads l on l.id = e.lead_id left join colunas_kanban c on c.id = l.coluna_id
+      where e.imobiliaria_id = ${I} and e.status = 'ativa' ${corretor ? sql`and e.corretor_id = ${corretor}` : sql``}
+      group by 1, 2`) as any[];
+    const automacao = autoQ.sort((a, b) => posFunil(a.slug) - posFunil(b.slug)).map(a => ({ coluna: a.coluna, n: a.n }));
+
     const r = resumo ?? {};
     res.json({
       resumo: {
@@ -245,6 +286,7 @@ export function relatoriosOkaRouter() {
       etapas: ETAPAS.map(([slug, nome]) => ({ slug, nome })),
       funil, ranking, campanhas: campanhasRel, motivos: motivosQ, horas: horasQ,
       followup: { porCorretor: followQ, respostaPorPasso: passoQ }, rebatidasHoje: rebatidasHojeQ,
+      rebatidas: { porCorretor: rebatidasQ, porOrigem: rebOrigemQ }, automacao,
     });
   });
 

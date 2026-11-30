@@ -4,7 +4,7 @@ import { notificar } from '../lib/notificar.js';
 import { avisarNovaPasta, avisarPendencia } from '../lib/credito.js';
 import { and, asc, eq, gte, isNull, lt, sql, getTableColumns, or } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { leads, leadTags, mensagensWhatsapp, filasAtendimento, colunasKanban, eventosLead, perfis, tarefas, distribuicaoLog, recusasLead, imobiliarias, notificacoes, imoveis, descartesLeads } from '../db/schema.js';
+import { leads, leadTags, mensagensWhatsapp, filasAtendimento, colunasKanban, eventosLead, perfis, tarefas, distribuicaoLog, recusasLead, imobiliarias, notificacoes, imoveis, descartesLeads, followupExecucoes } from '../db/schema.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { distribuirLead } from '../lib/roleta.js';
 import {
@@ -15,6 +15,8 @@ import { inArray } from 'drizzle-orm';
 import { registrarEvento } from '../lib/eventos.js';
 import { dispararGatilhoLeadNovo, encerrarPorLead } from '../lib/followup.js';
 import { desc } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { comOrigem } from '../lib/origemEtapa.js';
 import type { Server as SocketServer } from 'socket.io';
 
 export function leadsRouter(io: SocketServer) {
@@ -167,22 +169,19 @@ export function leadsRouter(io: SocketServer) {
       extra.proximoContatoEm = new Date(proximoContatoEm);
     }
 
-    const [row] = await db.update(leads)
+    const [row] = await comOrigem('corretor', tx => tx.update(leads)
       // entrou em ANÁLISE DE CRÉDITO: o alerta vermelho acende de novo até a gestão dar "Visto"
       .set({ colunaId, entrouNaColunaEm: new Date(), ultimaAcaoEm: new Date(), ...extra, ...(col.slug === 'credito' ? { creditoAprovadoEm: null } : {}) })
       .where(scoped)
-      .returning();
+      .returning());
     if (!row) return res.status(404).json({ error: 'Lead não encontrado' });
     registrarEvento(imobiliariaId, row.id, 'coluna', 'Movido para "' + col.titulo + '"' + textoAprovado
       + (extra.proximoContatoEm ? ' e agendou o próximo contato' : extra.dataVisita ? ' e marcou ' + (extra.tipoVisita ?? 'o compromisso') : ''), nome);
-    // tirou do robô (coluna FOLLOW-UP AUTOMÁTICO) ou saiu do funil → para o follow-up
-    const [colAntes] = antes.colunaId
-      ? await db.select({ slug: colunasKanban.slug }).from(colunasKanban).where(eq(colunasKanban.id, antes.colunaId)).limit(1)
-      : [];
     if (col.slug === 'credito') void avisarNovaPasta(imobiliariaId, row).catch(e => console.error('crédito aviso:', e.message));
-    if (colAntes?.slug === 'followup_auto' || col.slug === 'rebatida') {
-      void encerrarPorLead(io, imobiliariaId, row.id, colAntes?.slug === 'followup_auto' ? 'corretor tirou o card da coluna FOLLOW-UP AUTOMÁTICO' : 'lead saiu do funil');
-    }
+    // Oka 30/11 (item 5): o robô só para quando o corretor muda a etapa de verdade. Mudou de coluna com
+    // o follow-up rodando → pausa ("corretor assumiu"); foi pra REBATIDA → saiu do funil, encerra.
+    if (col.slug === 'rebatida') void encerrarPorLead(io, imobiliariaId, row.id, 'lead saiu do funil');
+    else if (antes.colunaId !== colunaId) void encerrarPorLead(io, imobiliariaId, row.id, 'corretor mudou a etapa para "' + col.titulo + '"');
     io.to('imobiliaria:' + imobiliariaId).emit('lead:updated', row);
     res.json(row);
   });
@@ -204,19 +203,19 @@ export function leadsRouter(io: SocketServer) {
       cadenciaChamada: parsed.data.cadencia, cadencia: parsed.data.cadencia ? 'Chamada ' + parsed.data.cadencia : 'Início',
       dataUltimaChamada: agora, proximoContatoEm: proximo, ultimaAcaoEm: agora,
     };
-    let saiuDoRobo = false;
-    if (!vendaFechada(antes) && !antes.descartadoEm && !antes.vendaPendenteAprovacao) {
+    // Oka 30/11 (item 5, caso da LETICIA): registrar chamada NÃO para o robô. Com o follow-up rodando,
+    // só conta a chamada — o card fica na etapa dele e a régua segue.
+    const [roboRodando] = await db.select({ id: followupExecucoes.id }).from(followupExecucoes)
+      .where(and(eq(followupExecucoes.leadId, antes.id), eq(followupExecucoes.status, 'ativa'))).limit(1);
+    if (!roboRodando && !vendaFechada(antes) && !antes.descartadoEm && !antes.vendaPendenteAprovacao) {
       const tarefasCol = await colunaPorSlug(imobiliariaId, 'atend');
-      if (tarefasCol && antes.colunaId !== tarefasCol.id) {
-        const [colAntes] = antes.colunaId ? await db.select({ slug: colunasKanban.slug }).from(colunasKanban).where(eq(colunasKanban.id, antes.colunaId)).limit(1) : [];
-        saiuDoRobo = colAntes?.slug === 'followup_auto';
-        Object.assign(set, { colunaId: tarefasCol.id, entrouNaColunaEm: agora });
-      }
+      if (tarefasCol && antes.colunaId !== tarefasCol.id) Object.assign(set, { colunaId: tarefasCol.id, entrouNaColunaEm: agora });
     }
-    const [row] = await db.update(leads).set(set).where(scoped).returning();
+    if (roboRodando) delete set.proximoContatoEm;
+    const [row] = await comOrigem('corretor', tx => tx.update(leads).set(set).where(scoped).returning());
     registrarEvento(imobiliariaId, row.id, 'cadencia', 'Cadência de chamada: ' + (parsed.data.cadencia ? 'Chamada ' + parsed.data.cadencia : 'Início')
-      + ' · próximo contato ' + proximo.toLocaleString('pt-BR', { timeZone: FUSO, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), nome);
-    if (saiuDoRobo) void encerrarPorLead(io, imobiliariaId, row.id, 'corretor mudou a cadência de chamada');
+      + (roboRodando ? ' · follow-up automático continua rodando'
+        : ' · próximo contato ' + proximo.toLocaleString('pt-BR', { timeZone: FUSO, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })), nome);
     io.to('imobiliaria:' + imobiliariaId).emit('lead:updated', row);
     res.json(row);
   });
@@ -500,7 +499,7 @@ export function leadsRouter(io: SocketServer) {
         if (movido) {
           Object.assign(row, movido);
           registrarEvento(imobiliariaId, row.id, 'coluna', 'Movido para "AGENDADO" (visita marcada)', nome);
-          if (colAtual?.slug === 'followup_auto') void encerrarPorLead(io, imobiliariaId, row.id, 'visita agendada');
+          void encerrarPorLead(io, imobiliariaId, row.id, 'visita agendada');
         }
       }
     }
@@ -568,7 +567,8 @@ export function leadsRouter(io: SocketServer) {
       .leftJoin(colunasKanban, eq(colunasKanban.id, leads.colunaId))
       .where(and(eq(leads.corretorId, corretorId), lt(leads.proximoContatoEm, inicioDia), isNull(leads.descartadoEm),
         eq(leads.descartePendenteAprovacao, false), eq(leads.vendaPendenteAprovacao, false), isNull(leads.dataFechamento),
-        sql`coalesce(${colunasKanban.slug}, '') <> 'followup_auto'`));
+        // lead com o robô do follow-up rodando não é tarefa atrasada do corretor
+        sql`${leads.id} not in (select e.lead_id from followup_execucoes e where e.status = 'ativa')`));
     const [{ n: disponiveis }] = await db.select({ n: sql<number>`count(*)::int` }).from(leads)
       .where(and(eq(leads.imobiliariaId, imobiliariaId), condicaoBolsao(corretorId, null)));
     return { limite: LIMITE_DIA, porClique: POR_CLIQUE, puxadasHoje, tarefasAtrasadas, disponiveis };
@@ -678,7 +678,8 @@ export function leadsRouter(io: SocketServer) {
     // Oka 30/11: lote misturado — 4 antigos, 3 de médio prazo, 3 recentes (por clique de 10). O bolsão
     // disponível pra ele é dividido em 3 terços pela data de entrada; dos antigos e médios vêm os mais
     // velhos de cada terço, dos recentes vêm os mais novos.
-    const todos = await db.select({ id: leads.id }).from(leads)
+    const todos = await db.select({ id: leads.id, motivo: leads.motivoDescarte, coluna: colunasKanban.titulo }).from(leads)
+      .leftJoin(colunasKanban, eq(colunasKanban.id, leads.colunaId))
       .where(and(eq(leads.imobiliariaId, imobiliariaId), condicaoBolsao(alvoId, cidade)))
       .orderBy(asc(leads.criadoEm));
     let candidatos = todos;
@@ -688,15 +689,19 @@ export function leadsRouter(io: SocketServer) {
       candidatos = [...todos.slice(0, qAnt), ...todos.slice(t, t + qMed), ...todos.slice(todos.length - qRec)];
     }
     const agora = new Date();
+    const lote = randomUUID(); // os leads deste clique (log de rebatidas por lote — Oka 20/11)
     const puxados: (typeof leads.$inferSelect)[] = [];
     for (const c of candidatos) {
-      const [row] = await db.update(leads).set({
+      const [row] = await comOrigem('rebatida', tx => tx.update(leads).set({
         corretorId: alvoId, colunaId: rebatida?.id, entrouNaColunaEm: agora, proximoContatoEm: agora, dataVisita: null, statusVisita: null,
         dataAtribuicao: agora, primeiroContatoEm: null, descartadoEm: null, descartadoPor: null, motivoDescarte: null, ultimaAcaoEm: agora,
-      }).where(and(eq(leads.id, c.id), isNull(leads.corretorId))).returning();
+      }).where(and(eq(leads.id, c.id), isNull(leads.corretorId))).returning());
       if (!row) continue;
       puxados.push(row);
-      await db.insert(distribuicaoLog).values({ imobiliariaId, leadId: row.id, corretorId: alvoId, origem: 'rebatida-puxada' });
+      await db.insert(distribuicaoLog).values({
+        imobiliariaId, leadId: row.id, corretorId: alvoId, origem: 'rebatida-puxada', lote,
+        etapaOrigem: c.motivo ? 'Descartado: ' + c.motivo : c.coluna ?? 'Bolsão',
+      });
       registrarEvento(imobiliariaId, row.id, 'roleta', 'Rebatida puxada do bolsão' + (alvoId === sub ? ' por ' + nome : ''), nome);
       io.to('imobiliaria:' + imobiliariaId).emit('lead:updated', row);
       // v1 (trigger followup_disparo_automatico): lead que ganha corretor liga o fluxo Geral dele —
