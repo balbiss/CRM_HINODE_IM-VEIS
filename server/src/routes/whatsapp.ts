@@ -5,6 +5,7 @@ import { db } from '../db/client.js';
 import { sessoesWhatsapp, imobiliarias, perfis, leads, colunasKanban, mensagensWhatsapp, contatosIgnorados } from '../db/schema.js';
 import { requireAuth } from '../middleware/auth.js';
 import { wahaConfigurado, criarSessao, pararSessao, statusSessao, qrSessao, webhookSecret, fotoPerfil, baixarMidiaMensagem, lidParaTelefone } from '../lib/waha.js';
+import { alertasDesconectados } from '../lib/alertaWhatsapp.js';
 import { uploadFile } from '../lib/storage.js';
 import { distribuirLead } from '../lib/roleta.js';
 import { configIa, iniciarIa, ehEcoDaIa, pausarIa, mensagemDoCliente, clienteAguardandoCorretor, transcreverAudio } from '../lib/agenteIa.js';
@@ -64,8 +65,9 @@ export function whatsappRouter(io: SocketServer) {
         if (novo === 'conectada') {
           const stf = await statusSessao(ev.session).catch(() => null);
           if (stf?.numero) await db.update(sessoesWhatsapp).set({ numero: stf.numero }).where(eq(sessoesWhatsapp.sessionName, ev.session));
-          io.emit('sessao:mudou', { sessionName: ev.session, status: novo });
         }
+        // avisa as telas (faixa de WhatsApp desconectado some/aparece na hora)
+        io.emit('sessao:mudou', { sessionName: ev.session, status: novo });
         return;
       }
 
@@ -220,6 +222,13 @@ export function whatsappRouter(io: SocketServer) {
       .from(sessoesWhatsapp)
       .where(and(eq(sessoesWhatsapp.imobiliariaId, req.auth!.imobiliariaId), eq(sessoesWhatsapp.escopo, 'central')))
       .orderBy(asc(sessoesWhatsapp.criadoEm)));
+  });
+
+  // Faixa vermelha "WhatsApp desconectado" no topo do CRM (dono 01/12) — liberada pra todo mundo:
+  // o corretor vê o próprio número, dono/gerente veem todos.
+  router.get('/alerta', async (req, res) => {
+    const { imobiliariaId, role, sub } = req.auth!;
+    res.json(await alertasDesconectados(imobiliariaId, role, sub));
   });
 
   router.use(gestaoSessoes);

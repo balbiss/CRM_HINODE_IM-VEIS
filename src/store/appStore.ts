@@ -192,6 +192,9 @@ interface AppState {
   mudarSlugSite: (slug: string) => Promise<boolean>;
   toggleImovelNoSite: (id: string, publicar: boolean) => Promise<void>;
   sessoesWhatsapp: SessaoWhatsapp[];
+  /** WhatsApp desconectado (faixa vermelha no topo): o corretor vê o dele, a gestão vê todos. */
+  alertasWhatsapp: { id: string; proprio: boolean; nome: string; status: string }[];
+  fetchAlertasWhatsapp: () => Promise<void>;
   /** Números centrais da imobiliária (id + rótulo) — visível até pro corretor, pra rotular as conversas. */
   numerosCentrais: NumeroCentral[];
   naoOficialDisponivel: boolean;
@@ -544,6 +547,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   siteWebhook: { url: null, token: null },
   site: null,
   sessoesWhatsapp: [],
+  alertasWhatsapp: [],
+  fetchAlertasWhatsapp: async () => {
+    const token = get().token;
+    if (!token) return;
+    try { set({ alertasWhatsapp: await apiFetch<AppState['alertasWhatsapp']>('/api/whatsapp/alerta', token) }); } catch { /* mantém o último */ }
+  },
   numerosCentrais: [],
   naoOficialDisponivel: false,
 
@@ -616,7 +625,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   logout: () => {
     localStorage.removeItem('nova_token');
     disconnectSocket();
-    set({ token: null, me: null, leads: [], leadsCorretorIds: {}, colunasRemotas: [], perfisRemotos: [], tags: [], kbTag: null, horarioAtendimento: HORARIO_ATENDIMENTO_PADRAO, modoWhatsapp: 'corretor', notificarCorretorWhatsapp: false, integracoesFacebook: [], siteWebhook: { url: null, token: null }, sessoesWhatsapp: [], naoOficialDisponivel: false, templates: [], imoveis: [], linksUteis: [], treinamentos: [], notificacoes: [], conversas: [], tarefas: [], eventosLead: {}, fluxos: [], execucoesFollowup: [], site: null, roletas: [], rebatidasStatus: null, leadsPendentes: [] });
+    set({ token: null, me: null, leads: [], leadsCorretorIds: {}, colunasRemotas: [], perfisRemotos: [], tags: [], kbTag: null, horarioAtendimento: HORARIO_ATENDIMENTO_PADRAO, modoWhatsapp: 'corretor', notificarCorretorWhatsapp: false, integracoesFacebook: [], siteWebhook: { url: null, token: null }, sessoesWhatsapp: [], alertasWhatsapp: [], naoOficialDisponivel: false, templates: [], imoveis: [], linksUteis: [], treinamentos: [], notificacoes: [], conversas: [], tarefas: [], eventosLead: {}, fluxos: [], execucoesFollowup: [], site: null, roletas: [], rebatidasStatus: null, leadsPendentes: [] });
   },
   hydrateAuth: () => {
     const token = localStorage.getItem('nova_token');
@@ -799,6 +808,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     socket.off('tarefa:mudou').on('tarefa:mudou', () => { get().fetchTarefas(); });
     socket.off('followup:mudou').on('followup:mudou', () => { get().fetchFollowup(); });
+    socket.off('sessao:mudou').on('sessao:mudou', () => { get().fetchAlertasWhatsapp(); });
     socket.off('roletas:mudou').on('roletas:mudou', () => { get().fetchRoletas(); });
     socket.off('config:rebatidas').on('config:rebatidas', (m: { limiteRebatidasDia: number }) => { set({ limiteRebatidasDia: m.limiteRebatidasDia }); get().fetchRebatidasStatus(); });
     socket.off('tarefa:venceu').on('tarefa:venceu', (msg: { id: string; titulo: string; corretorId: string | null }) => {

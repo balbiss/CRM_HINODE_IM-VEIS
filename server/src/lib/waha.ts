@@ -295,3 +295,9 @@ export async function sincronizarWebhooks(sessionNames: string[]) {
     }
   }
 }
+
+/** Todas as sessões do WAHA de uma vez (vigia de "WhatsApp desconectado"). Lança erro se o WAHA não
+ *  responder — quem chama NÃO deve tratar isso como "todo mundo desconectou". */
+export async function listarSessoesWaha(): Promise<WahaSession[]> {
+  return waha<WahaSession[]>('/api/sessions?all=true');
+}

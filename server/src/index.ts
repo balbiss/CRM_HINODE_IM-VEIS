@@ -16,6 +16,7 @@ import { avisarCompromissosEquipe, avisarAniversarios, avisarPosVenda } from './
 import { compromissosRouter } from './routes/compromissos.js';
 import { relatoriosOkaRouter } from './routes/relatoriosOka.js';
 import { desligarFimDeExpediente, reatribuirSlaVencido, distribuirRecadastrosPendentes } from './lib/roletaOka.js';
+import { vigiarWhatsapp } from './lib/alertaWhatsapp.js';
 import { colunasRouter } from './routes/colunas.js';
 import { filasRouter } from './routes/filas.js';
 import { perfisRouter } from './routes/perfis.js';
@@ -168,6 +169,11 @@ setInterval(varrerMinuto, 60 * 1000);
 const vigiarFacebook = () => verificarConexoesFacebook().catch(err => console.error('Facebook: verificação falhou —', err.message));
 setTimeout(vigiarFacebook, 60 * 1000);
 setInterval(vigiarFacebook, 6 * 60 * 60 * 1000);
+
+// WhatsApp desconectado (dono 01/12): confere o WAHA a cada 2 min e avisa corretor + gestão (sino/push).
+const vigiarZap = () => vigiarWhatsapp(io).catch(err => console.error('WhatsApp: vigia falhou —', err.message));
+setTimeout(vigiarZap, 90 * 1000);
+setInterval(vigiarZap, 2 * 60 * 1000);
 
 // Criativos do Drive: relê as pastas e guarda as miniaturas novas toda meia-noite (Brasília) e
 // 2 min depois de ligar. No dia a dia a lista também se renova sozinha a cada 10 min de uso.
