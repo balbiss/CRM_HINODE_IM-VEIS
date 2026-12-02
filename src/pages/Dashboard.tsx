@@ -1,10 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/appStore';
 import { useRoleInfo, scopeLeads } from '../lib/selectors';
 import { CANAIS } from '../lib/data';
 import { BRL, ini } from '../lib/format';
 import { LeadsEntraram } from '../components/LeadsEntraram';
+import { apiFetch } from '../lib/api';
+import { foraDoKanban } from '../lib/remoteLeads';
+
+type ResumoMes = { leads: number; vendas: number; vgv: number; aguardando: number; emAtendimento: number; ranking: { nome: string; vendas: number; vgv: number }[] };
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
 const CARGO: Record<string, string> = { dono: 'Dono', gerente: 'Gerente', corretor: 'Corretor' };
 
@@ -24,7 +29,23 @@ export default function Dashboard() {
 
   const colunas = useAppStore(s => s.colunasRemotas);
   const perfis = useAppStore(s => s.perfisRemotos);
-  const leads = useMemo(() => scopeLeads(allLeads, isManager, meNome), [allLeads, isManager, meNome]);
+  // só o que está no Kanban de verdade (sem descartados, descarte/venda esperando aprovação)
+  const leads = useMemo(() => scopeLeads(allLeads, isManager, meNome).filter(l => !foraDoKanban(l)), [allLeads, isManager, meNome]);
+
+  // Dono 01/12 ("dashboard totalmente errado"): os cartões contavam no navegador os leads carregados (até
+  // o limite de 12 mil) e as vendas da história toda. Agora vêm do servidor, com a regra do Relatório:
+  // leads que chegaram neste mês (telefone único) e vendas que fecharam neste mês.
+  const token = useAppStore(s => s.token);
+  const [resumo, setResumo] = useState<ResumoMes | null>(null);
+  const hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const mesNome = MESES[Number(hoje.slice(5, 7)) - 1];
+  useEffect(() => {
+    if (!token) return;
+    const carregar = () => apiFetch<ResumoMes>('/api/relatorios-oka/resumo?de=' + hoje.slice(0, 8) + '01&ate=' + hoje, token).then(setResumo).catch(() => {});
+    carregar();
+    const t = setInterval(carregar, 5 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [token, hoje]);
 
   const counts = colunas.map(c => leads.filter(l => l.colunaId === c.id).length);
   const maxC = Math.max(...counts, 1);
@@ -38,33 +59,30 @@ export default function Dashboard() {
   const oMax = Math.max(...oCount, 1);
   const origins = CANAIS.map((c, i) => ({ label: c, n: oCount[i], h: Math.round((oCount[i] / oMax) * 130) }));
 
-  const vendas = leads.filter(l => l.col === 'venda');
-  const vgv = vendas.reduce((a, l) => a + l.valor, 0);
-  const totalLeads = leads.length;
-  const convPct = totalLeads ? Math.round((vendas.length / totalLeads) * 1000) / 10 : 0;
+  const r = resumo;
+  const num = (n: number | undefined) => (r ? String(n ?? 0) : '…');
+  const convPct = r && r.leads ? (Math.round((r.vendas / r.leads) * 1000) / 10).toString().replace('.', ',') + '%' : r ? '0%' : '…';
+  const vendasTxt = r ? r.vendas + (r.vendas === 1 ? ' venda fechada' : ' vendas fechadas') + ' em ' + mesNome : 'carregando…';
 
   const kpis = isManager
     ? [
-        { label: 'Leads no mês', value: String(totalLeads), delta: 'todos os corretores' },
-        { label: 'Taxa de conversão', value: convPct + '%', delta: vendas.length + ' vendas fechadas' },
-        { label: 'Vendas fechadas', value: BRL(vgv), delta: vendas.length + ' contratos assinados' },
-        { label: 'Leads sem corretor', value: String(allLeads.filter(l => l.col === 'novo' && !l.corretor).length), delta: 'aguardando distribuição' },
+        { label: 'Leads no mês', value: num(r?.leads), delta: 'chegaram em ' + mesNome + ' · todos os corretores' },
+        { label: 'Taxa de conversão', value: convPct, delta: vendasTxt + ' ÷ leads do mês' },
+        { label: 'Vendas no mês', value: r ? BRL(r.vgv) : '…', delta: vendasTxt },
+        { label: 'Leads sem corretor', value: num(r?.aguardando), delta: 'novos aguardando distribuição' },
       ]
     : [
-        { label: 'Meus leads', value: String(totalLeads), delta: 'atribuídos a você' },
-        { label: 'Minha conversão', value: convPct + '%', delta: vendas.length + ' vendas fechadas' },
-        { label: 'Minhas vendas', value: BRL(vgv), delta: vendas.length + ' contratos assinados' },
-        { label: 'Em atendimento', value: String(leads.filter(l => l.col !== 'novo' && l.col !== 'venda' && l.col !== 'rebatida').length), delta: 'leads ativos com você' },
+        { label: 'Meus leads no mês', value: num(r?.leads), delta: 'chegaram em ' + mesNome },
+        { label: 'Minha conversão', value: convPct, delta: vendasTxt + ' ÷ leads do mês' },
+        { label: 'Minhas vendas no mês', value: r ? BRL(r.vgv) : '…', delta: vendasTxt },
+        { label: 'Em atendimento', value: num(r?.emAtendimento), delta: 'leads ativos com você' },
       ];
 
-  const ranking = perfis
-    .map(p => {
-      const meus = allLeads.filter(l => l.corretor === p.nome);
-      const v = meus.filter(l => l.col === 'venda');
-      return { nome: p.nome, cargo: CARGO[p.role] || p.role, vgv: v.reduce((a, l) => a + l.valor, 0), conv: meus.length ? Math.round((v.length / meus.length) * 100) + '%' : '0%', leads: meus.length };
-    })
-    .filter(r => r.leads > 0)
-    .sort((a, b) => b.vgv - a.vgv);
+  // ranking = vendas que fecharam neste mês (antes: vendas da história toda ÷ leads carregados)
+  const ranking = (r?.ranking ?? []).map(x => {
+    const p = perfis.find(pp => pp.nome === x.nome);
+    return { nome: x.nome, cargo: p ? CARGO[p.role] || p.role : 'Corretor', vgv: x.vgv, conv: x.vendas + (x.vendas === 1 ? ' venda' : ' vendas') + ' em ' + mesNome };
+  });
 
   // Sem tabela de tarefas ainda — mostramos os leads parados há dias na coluna atual (sinal real de atenção).
   const overdue = leads
@@ -142,16 +160,16 @@ export default function Dashboard() {
 
       <div className="grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1.45fr', gap: 14 }}>
         <div style={{ border: '1px solid var(--line)', borderRadius: 12, background: 'var(--card)', padding: 22 }}>
-          <h2 style={{ fontFamily: 'Newsreader,serif', fontWeight: 400, fontSize: 22, margin: '0 0 18px' }}>Ranking de corretores</h2>
+          <h2 style={{ fontFamily: 'Newsreader,serif', fontWeight: 400, fontSize: 22, margin: '0 0 18px' }}>Ranking de corretores <span style={{ fontSize: 13, color: 'var(--muted)', fontFamily: 'inherit' }}>· vendas de {mesNome}</span></h2>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {ranking.length === 0 && <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0 }}>Ainda sem leads atribuídos a corretores.</p>}
+            {ranking.length === 0 && <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0 }}>{r ? 'Nenhuma venda fechada em ' + mesNome + ' ainda.' : 'Carregando…'}</p>}
             {ranking.map((r, i) => (
               <div key={r.nome} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--line)' }}>
                 <span style={{ fontFamily: 'Newsreader,serif', fontSize: 17, color: 'var(--muted)', width: 20 }}>{i + 1}</span>
                 <span style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--terraSoft)', color: 'var(--terra)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, flex: 'none' }}>{ini(r.nome)}</span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'block', fontSize: 13.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.nome}</span>
-                  <span style={{ display: 'block', fontSize: 11.5, color: 'var(--muted)' }}>{r.cargo} · {r.conv} conversão</span>
+                  <span style={{ display: 'block', fontSize: 11.5, color: 'var(--muted)' }}>{r.cargo} · {r.conv}</span>
                 </span>
                 <span style={{ fontFamily: 'Newsreader,serif', fontSize: 16 }}>{BRL(r.vgv)}</span>
               </div>

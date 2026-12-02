@@ -290,6 +290,30 @@ export function relatoriosOkaRouter() {
     });
   });
 
+  // Cartões da tela inicial (dono 01/12: "dashboard totalmente errado" — antes contava no navegador os
+  // leads carregados, até o limite de 12 mil, e as vendas da história toda). Mesma regra do Relatório:
+  // leads que chegaram no período (telefone único), vendas pela data em que fecharam.
+  router.get('/resumo', async (req, res) => {
+    const ctx = await contexto(req, res);
+    if (!ctx) return;
+    const { I, de, ate, corretor } = ctx;
+    const fCorr = corretor ? sql`and l.corretor_id = ${corretor}` : sql``;
+    const base = sql`l.imobiliaria_id = ${I} and l.importacao_pendente = false ${fCorr}`;
+    const [r] = await db.execute(sql`select
+        (select count(distinct ${UNICO}) from leads l where ${base} and l.criado_em >= ${de}::timestamptz and l.criado_em < ${ate}::timestamptz)::int as leads,
+        (select count(*) from leads l where ${base} and l.data_fechamento >= ${de}::timestamptz and l.data_fechamento < ${ate}::timestamptz and l.venda_pendente_aprovacao = false)::int as vendas,
+        (select coalesce(sum(coalesce(l.valor_venda, l.valor)), 0) from leads l where ${base} and l.data_fechamento >= ${de}::timestamptz and l.data_fechamento < ${ate}::timestamptz and l.venda_pendente_aprovacao = false)::float as vgv,
+        (select count(*) from leads l where l.imobiliaria_id = ${I} and l.corretor_id is null and l.descartado_em is null
+          and l.descarte_pendente_aprovacao = false and l.importacao_pendente = false and coalesce(l.ia_status::text, '') <> 'atendendo'
+          and l.id not in (select d.lead_id from distribuicao_log d where d.lead_id is not null))::int as aguardando,
+        (select count(*) from leads l where ${base} and l.corretor_id is not null and l.descartado_em is null and l.data_fechamento is null
+          and l.descarte_pendente_aprovacao = false and l.venda_pendente_aprovacao = false)::int as em_atendimento`) as any[];
+    const rank = corretor ? [] : await db.execute(sql`select p.nome, count(*)::int as vendas, coalesce(sum(coalesce(l.valor_venda, l.valor)), 0)::float as vgv
+      from leads l join perfis p on p.id = l.corretor_id where ${base} and l.data_fechamento >= ${de}::timestamptz and l.data_fechamento < ${ate}::timestamptz
+        and l.venda_pendente_aprovacao = false group by 1 order by 3 desc`);
+    res.json({ leads: r?.leads ?? 0, vendas: r?.vendas ?? 0, vgv: r?.vgv ?? 0, aguardando: r?.aguardando ?? 0, emAtendimento: r?.em_atendimento ?? 0, ranking: rank });
+  });
+
   // Clicar numa barra do funil / fatia do status: lista os leads (pra abrir o card).
   // modo 'passou' = está ou já passou pela coluna (funil); 'atual' = está nela agora (status);
   // coluna 'venda' = vendas fechadas no período; 'sem' = leads sem coluna.
