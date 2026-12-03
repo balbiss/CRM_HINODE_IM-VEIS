@@ -46,7 +46,9 @@ export async function criarLead(io: SocketServer, imobId: string, dados: {
   if (existente) return recadastrarLead(io, imobId, existente, dados);
 
   const [colunaNova] = await db.select().from(colunasKanban)
-    .where(and(eq(colunasKanban.imobiliariaId, imobId), eq(colunasKanban.titulo, 'Lead Novo'))).limit(1);
+    // pelo slug: o Hinode renomeou a coluna pra "LEAD NOVO" e a busca pelo título deixava o lead sem coluna
+    // (sumia do Kanban — 10 leads de 23/11 a 02/12)
+    .where(and(eq(colunasKanban.imobiliariaId, imobId), eq(colunasKanban.slug, 'novo'))).limit(1);
 
   // Se veio de um imóvel específico (site ou campanha), puxa título/valor/sub reais dele.
   let imovelInteresseId: string | null = null;

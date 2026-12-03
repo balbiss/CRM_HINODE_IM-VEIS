@@ -154,7 +154,11 @@ export default function Kanban() {
     });
   }, [leads]);
 
-  const active = leads.filter(l => l.col !== 'rebatida');
+  // mesma conta do Dashboard (Em atendimento): fora rebatida e venda — antes contava a VENDA e não dizia
+  // quantos estavam na rebatida, aí o dono somava as colunas e dava outro número (Barbara 02/12)
+  const active = leads.filter(l => l.col !== 'rebatida' && l.col !== 'venda');
+  const naRebatida = leads.filter(l => l.col === 'rebatida').length;
+  const naVenda = leads.filter(l => l.col === 'venda').length;
   const countPorColuna = useMemo(() => {
     const m: Record<string, number> = {};
     for (const l of leads) m[l.colunaId] = (m[l.colunaId] || 0) + 1;
@@ -194,7 +198,7 @@ export default function Kanban() {
         <div>
           <p style={{ fontSize: 11, letterSpacing: '.18em', textTransform: 'uppercase', color: 'var(--muted)', margin: '0 0 4px' }}>Pipeline</p>
           <h1 style={{ fontFamily: 'Newsreader,serif', fontWeight: 400, fontSize: 24, margin: 0, lineHeight: 1.2 }}>Kanban de Leads</h1>
-          <p style={{ fontSize: 12.5, color: 'var(--muted)', margin: '5px 0 0' }}>{active.length} leads ativos</p>
+          <p style={{ fontSize: 12.5, color: 'var(--muted)', margin: '5px 0 0' }}>{active.length} leads ativos{naRebatida ? ' · ' + naRebatida + ' na rebatida' : ''}{naVenda ? ' · ' + naVenda + ' em venda' : ''} · {leads.length} no total</p>
         </div>
         <div className="kb-toolbar" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <input

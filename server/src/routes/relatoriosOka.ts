@@ -307,11 +307,14 @@ export function relatoriosOkaRouter() {
           and l.descarte_pendente_aprovacao = false and l.importacao_pendente = false and coalesce(l.ia_status::text, '') <> 'atendendo'
           and l.id not in (select d.lead_id from distribuicao_log d where d.lead_id is not null))::int as aguardando,
         (select count(*) from leads l where ${base} and l.corretor_id is not null and l.descartado_em is null and l.data_fechamento is null
-          and l.descarte_pendente_aprovacao = false and l.venda_pendente_aprovacao = false)::int as em_atendimento`) as any[];
+          and l.descarte_pendente_aprovacao = false and l.venda_pendente_aprovacao = false
+          and l.coluna_id not in (select c.id from colunas_kanban c where c.slug in ('rebatida', 'venda')))::int as em_atendimento,
+        (select count(*) from leads l join colunas_kanban c on c.id = l.coluna_id and c.slug = 'rebatida' where ${base} and l.corretor_id is not null
+          and l.descartado_em is null and l.descarte_pendente_aprovacao = false)::int as na_rebatida`) as any[];
     const rank = corretor ? [] : await db.execute(sql`select p.nome, count(*)::int as vendas, coalesce(sum(coalesce(l.valor_venda, l.valor)), 0)::float as vgv
       from leads l join perfis p on p.id = l.corretor_id where ${base} and l.data_fechamento >= ${de}::timestamptz and l.data_fechamento < ${ate}::timestamptz
         and l.venda_pendente_aprovacao = false group by 1 order by 3 desc`);
-    res.json({ leads: r?.leads ?? 0, vendas: r?.vendas ?? 0, vgv: r?.vgv ?? 0, aguardando: r?.aguardando ?? 0, emAtendimento: r?.em_atendimento ?? 0, ranking: rank });
+    res.json({ leads: r?.leads ?? 0, vendas: r?.vendas ?? 0, vgv: r?.vgv ?? 0, aguardando: r?.aguardando ?? 0, emAtendimento: r?.em_atendimento ?? 0, naRebatida: r?.na_rebatida ?? 0, ranking: rank });
   });
 
   // Clicar numa barra do funil / fatia do status: lista os leads (pra abrir o card).

@@ -8,7 +8,7 @@ import { LeadsEntraram } from '../components/LeadsEntraram';
 import { apiFetch } from '../lib/api';
 import { foraDoKanban } from '../lib/remoteLeads';
 
-type ResumoMes = { leads: number; vendas: number; vgv: number; aguardando: number; emAtendimento: number; ranking: { nome: string; vendas: number; vgv: number }[] };
+type ResumoMes = { leads: number; vendas: number; vgv: number; aguardando: number; emAtendimento: number; naRebatida: number; ranking: { nome: string; vendas: number; vgv: number }[] };
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
 const CARGO: Record<string, string> = { dono: 'Dono', gerente: 'Gerente', corretor: 'Corretor' };
@@ -75,7 +75,7 @@ export default function Dashboard() {
         { label: 'Meus leads no mês', value: num(r?.leads), delta: 'chegaram em ' + mesNome },
         { label: 'Minha conversão', value: convPct, delta: vendasTxt + ' ÷ leads do mês' },
         { label: 'Minhas vendas no mês', value: r ? BRL(r.vgv) : '…', delta: vendasTxt },
-        { label: 'Em atendimento', value: num(r?.emAtendimento), delta: 'leads ativos com você' },
+        { label: 'Em atendimento', value: num(r?.emAtendimento), delta: r ? 'leads ativos com você (fora ' + r.naRebatida + ' na rebatida)' : 'leads ativos com você' },
       ];
 
   // ranking = vendas que fecharam neste mês (antes: vendas da história toda ÷ leads carregados)
