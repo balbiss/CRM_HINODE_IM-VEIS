@@ -461,6 +461,11 @@ export default function Kanban() {
                                 <Bot size={11} strokeWidth={2.4} /> FOLLOW UP AUT
                               </span>
                             )}
+                            {l.semWhatsappEm && (
+                              <span title='O robô tentou mandar mensagem e o WhatsApp respondeu que esse número não existe' style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 3, marginLeft: comRobo.has(l.id) ? 4 : 0, fontSize: 9.5, fontWeight: 800, letterSpacing: '.05em', padding: '2px 7px', borderRadius: 20, background: 'rgba(220,38,38,.12)', color: '#B91C1C', whiteSpace: 'nowrap' }}>
+                                SEM WHATSAPP · LIGUE
+                              </span>
+                            )}
                             {/* dono 11-09: telefone no card como na v1; corretor não precisa do próprio nome (só vê os dele) */}
                             {isManager && (
                               <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--muted)', marginTop: 2, minWidth: 0 }}>

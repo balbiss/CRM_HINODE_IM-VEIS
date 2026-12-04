@@ -117,6 +117,7 @@ export interface Lead {
   cadenciaChamada?: number;
   dataUltimaChamada?: string | null;
   proximoContatoEm?: string | null;
+  semWhatsappEm?: string | null;
   dataVisita?: string | null;
   tipoVisita?: string | null;
   statusVisita?: string | null;

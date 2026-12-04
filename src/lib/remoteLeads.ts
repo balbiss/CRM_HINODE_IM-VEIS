@@ -47,6 +47,7 @@ export interface RemoteLead {
   cadenciaChamada?: number;
   dataUltimaChamada?: string | null;
   proximoContatoEm?: string | null;
+  semWhatsappEm?: string | null;
   dataVisita?: string | null;
   tipoVisita?: string | null;
   statusVisita?: string | null;
@@ -127,6 +128,7 @@ export function mapRemoteLead(r: RemoteLead, colunas: RemoteColuna[], perfis: Re
     cadenciaChamada: r.cadenciaChamada ?? 0,
     dataUltimaChamada: r.dataUltimaChamada ?? null,
     proximoContatoEm: r.proximoContatoEm ?? null,
+    semWhatsappEm: r.semWhatsappEm ?? null,
     dataVisita: r.dataVisita ?? null,
     tipoVisita: r.tipoVisita ?? null,
     statusVisita: r.statusVisita ?? null,

@@ -553,6 +553,18 @@ async function enviarPasso(io: SocketServer, ex: Exec): Promise<boolean> {
       texto: texto || null, anexoUrl, anexoTipo, anexoNome,
     });
   }
+  if (!r.enviado && r.erro === 'NUMERO_INEXISTENTE') {
+    // Oka 04/12 (Matheus): o WhatsApp respondeu que o número não existe. Tentar de novo não adianta, e a regra
+    // dos 5 min passava o lead de corretor em corretor. Agora: marca o lead, para o robô, fica com o corretor
+    // (sem SLA), tarefa pra agora e aviso pra ligar.
+    await db.update(leads).set({ semWhatsappEm: new Date(), primeiroContatoEm: sql`coalesce(${leads.primeiroContatoEm}, now())` }).where(eq(leads.id, lead.id));
+    await finalizar(io, ex, 'erro', 'número sem WhatsApp', {
+      log: 'Follow-up "' + await nomeFluxo(ex.fluxoId) + '" parado: o número ' + lead.telefone + ' não tem WhatsApp. Ligue pro cliente. 🤖 Número sem WhatsApp',
+    });
+    if (ex.corretorId) await notificar({ perfilId: ex.corretorId, leadId: lead.id, tipo: 'followup_erro', titulo: (lead.nome || lead.telefone) + ': número sem WhatsApp — ligue pro cliente' });
+    avisarMudou(io, ex.imobiliariaId, lead.id);
+    return false;
+  }
   if (!r.enviado) {
     await registrarErro(io, ex, r.erro === 'NUMERO_INEXISTENTE' ? 'número não encontrado no WhatsApp (ou conexão momentaneamente fora do ar)' : (r.erro || 'falha no envio'));
     return false;

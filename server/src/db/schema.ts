@@ -264,6 +264,8 @@ export const leads = pgTable('leads', {
   descartadoEm: timestamp('descartado_em', { withTimezone: true }),
   descartadoPor: uuid('descartado_por'),
   descartePendenteAprovacao: boolean('descarte_pendente_aprovacao').notNull().default(false),
+  // Oka 04/12: o robô viu que o número não tem WhatsApp → fica com o corretor (sem SLA/roleta) e o card pede ligação
+  semWhatsappEm: timestamp('sem_whatsapp_em', { withTimezone: true }),
   // Venda: só vai pra coluna VENDA depois de registrada e aprovada.
   vendaPendenteAprovacao: boolean('venda_pendente_aprovacao').notNull().default(false),
   valorVenda: numeric('valor_venda', { precision: 14, scale: 2 }),

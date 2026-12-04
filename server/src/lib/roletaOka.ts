@@ -10,7 +10,7 @@
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { Server as SocketServer } from 'socket.io';
 import { db } from '../db/client.js';
-import { perfis, filasAtendimento, leads, colunasKanban, distribuicaoLog, mensagensWhatsapp, plantaoLog } from '../db/schema.js';
+import { perfis, filasAtendimento, leads, colunasKanban, distribuicaoLog, mensagensWhatsapp, plantaoLog, followupExecucoes } from '../db/schema.js';
 import { registrarEvento } from './eventos.js';
 import { notificar } from './notificar.js';
 
@@ -143,6 +143,15 @@ export async function reatribuirSlaVencido(io: SocketServer, agora = new Date())
       isNotNull(leads.dataAtribuicao), lte(leads.dataAtribuicao, limite),
     ));
   for (const l of vencidos) {
+    // Oka 04/12: número sem WhatsApp fica com quem recebeu (ninguém conseguiria mandar mensagem)
+    const [extra] = await db.select({ semZap: leads.semWhatsappEm }).from(leads).where(eq(leads.id, l.id)).limit(1);
+    if (extra?.semZap) continue;
+    // robô na fila pra mandar a 1ª mensagem (1 por minuto por corretor): espera ele, até 15 min do recebimento
+    if (+agora - +l.dataAtribuicao! < 15 * 60000) {
+      const [fila] = await db.select({ id: followupExecucoes.id }).from(followupExecucoes)
+        .where(and(eq(followupExecucoes.leadId, l.id), eq(followupExecucoes.status, 'ativa'), eq(followupExecucoes.passoAtual, 0), eq(followupExecucoes.corretorId, l.corretorId!))).limit(1);
+      if (fila) continue;
+    }
     // qualquer ação do corretor no card ou mensagem enviada depois de receber conta como 1º contato
     const [msg] = await db.select({ id: mensagensWhatsapp.id }).from(mensagensWhatsapp)
       .where(and(eq(mensagensWhatsapp.leadId, l.id), eq(mensagensWhatsapp.direcao, 'out'), gt(mensagensWhatsapp.enviadoEm, l.dataAtribuicao!))).limit(1);

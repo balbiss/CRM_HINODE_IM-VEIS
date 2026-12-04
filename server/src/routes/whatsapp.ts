@@ -604,6 +604,8 @@ export async function processarMensagem(io: SocketServer, sessao: typeof sessoes
 
   // lead respondeu -> pausa a régua de follow-up (o corretor assume)
   if (!fromMe) void pausarPorResposta(io, sessao.imobiliariaId, lead.id);
+  // mandou mensagem → tem WhatsApp (tira o aviso "sem WhatsApp" se estava marcado)
+  if (!fromMe && lead.semWhatsappEm) void db.update(leads).set({ semWhatsappEm: null }).where(eq(leads.id, lead.id)).catch(() => {});
   if (!fromMe && lead.iaStatus === 'atendendo') void mensagemDoCliente(io, lead.id);
   if (!fromMe && lead.iaStatus === 'transferido') void clienteAguardandoCorretor(io, lead, texto);
 
