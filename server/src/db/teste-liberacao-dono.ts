@@ -23,7 +23,7 @@ async function main() {
   await db.update(perfis).set({ emPlantao: false, emAlmoco: false, plantaoLiberadoAte: null, advertenciasSemana: 0 }).where(eq(perfis.imobiliariaId, diego.imobiliariaId));
   await db.update(filasAtendimento).set({ ativoNoTurno: true }).where(inArray(filasAtendimento.corretorId, [diego.id, fer.id]));
 
-  const noite = sp('2026-11-02T21:00:00');          // segunda, 21h (roleta fecha 18:20)
+  const noite = sp('2026-11-02T21:00:00');          // segunda, 21h (roleta fecha 18:00)
   console.log('\n== Segunda 21:00 (fora do expediente) ==');
   conf('Expediente fechado às 21h', expedienteAberto(noite), false);
   conf('Ninguém liberado → roleta não entrega', await proximoDaFilaOka(roletaId, noite), null);

@@ -53,7 +53,7 @@ export default function Roleta() {
             Cada roleta é uma equipe. O lead entra na roleta que casa as regras (canal + finalidade + número de WhatsApp);
             se não casar nenhuma, cai na roleta padrão. {filaFixa
               ? 'Dentro dela, a fila é fixa: um lead pra cada, na ordem da lista (1, 2, 3…), e volta pro começo. Só quem está bloqueado é pulado.'
-              : 'Dentro dela, o 1º da fila que está disponível recebe e vai pro fim. Roleta: seg–sex até 18:20, quinta até 19:30, sábado até 15:20, domingo fechada — no horário de fechar, todo mundo sai sozinho (ligue de novo ao chegar). Ligar depois das 14h dá advertência; 3 na semana tiram da roleta. Lead sem nenhum contato em 5 minutos passa pro próximo.'}
+              : 'Dentro dela, o 1º da fila que está disponível recebe e vai pro fim. Roleta: seg–sex até 18:00, sábado até 15:00, domingo fechada — no horário de fechar, todo mundo sai sozinho (ligue de novo ao chegar). Ligar depois das 14h dá advertência; 3 na semana tiram da roleta. Lead sem nenhum contato em 5 minutos passa pro próximo.'}
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

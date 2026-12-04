@@ -1,5 +1,5 @@
 /** Roleta com as regras do CRM OKA (v1):
- *  - expediente: seg–sex até 18:20, quinta até 19:30, sábado até 15:20, domingo fechado. Fora disso
+ *  - expediente: seg–sex até 18:00, sábado até 15:00, domingo fechado (Oka 04/12; antes 18:20 / qui 19:30 / sáb 15:20). Fora disso
  *    ninguém recebe e o "disponível" de todo mundo desliga sozinho;
  *  - recebe quem está disponível, fora do almoço, não bloqueado, com menos de 3 advertências na semana e
  *    ativo no turno; o 1º da fila recebe e vai pro fim;
@@ -27,13 +27,13 @@ function sp(d: Date) {
 export function corteDoDia(d = new Date()): number | null {
   const s = sp(d);
   if (s.dow === 0) return null;
-  return s.dow === 4 ? 19 * 60 + 30 : s.dow === 6 ? 15 * 60 + 20 : 18 * 60 + 20;
+  return s.dow === 6 ? 15 * 60 : 18 * 60;
 }
 export function expedienteAberto(d = new Date()) {
   const corte = corteDoDia(d);
   return corte !== null && sp(d).min < corte;
 }
-export const HORARIO_ROLETA = 'A roleta funciona de segunda a sábado: até 18:20 (quinta até 19:30, sábado até 15:20). Domingo fechada.';
+export const HORARIO_ROLETA = 'A roleta funciona de segunda a sexta até 18:00 e sábado até 15:00. Domingo fechada.';
 /** Meia-noite (Brasília) que encerra o dia de `d` — até quando vale a liberação do dono fora do expediente. */
 export function fimDoDiaSp(d = new Date()) {
   const s = sp(d);
