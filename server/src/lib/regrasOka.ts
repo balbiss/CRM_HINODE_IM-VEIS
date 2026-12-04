@@ -19,7 +19,8 @@ export const MOTIVOS_DESCARTE_OBS_OBRIGATORIA = ['Descadastrar', 'Já Comprou (O
 export const MOTIVOS_DESCARTE_NORMAL = ['Sem Resposta', 'Parou de Responder', 'Sem Interesse', 'Aprovado/Desistiu', 'Sem Interesse (Renda Baixa)'];
 
 /** Mover pra essas colunas exige um próximo contato marcado no futuro (pede a data junto). */
-export const SLUGS_EXIGEM_PROXIMO_CONTATO = ['conversando', 'visitou', 'cobrar_doc', 'pendente', 'aprovado', 'reprovado', 'restricao', 'futuros'];
+// Oka 04/12: obrigatório a partir de TAREFAS (atend) — e ANÁLISE DE CRÉDITO também
+export const SLUGS_EXIGEM_PROXIMO_CONTATO = ['atend', 'credito', 'conversando', 'visitou', 'cobrar_doc', 'pendente', 'aprovado', 'reprovado', 'restricao', 'futuros'];
 /** Agendado/FID: a data do compromisso é o próprio motivo da coluna. */
 export const SLUGS_EXIGEM_AGENDAMENTO = ['visita', 'fid'];
 

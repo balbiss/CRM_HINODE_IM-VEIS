@@ -9,7 +9,7 @@ import { diasAtras } from '../lib/format';
 const alfa = <T extends { nome: string }>(arr: T[]): T[] => [...arr].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }));
 import { isBusinessHoursOpen, expedienteRoletaAberto, HORARIO_ATENDIMENTO_PADRAO, type DiaAtendimento } from '../lib/schedule';
 import { connectSocket, disconnectSocket } from '../lib/socket';
-import { mapRemoteLead, slugToColunaId, type RemoteColuna, type RemotePerfil, type RemoteLead } from '../lib/remoteLeads';
+import { foraDoKanban, mapRemoteLead, slugToColunaId, type RemoteColuna, type RemotePerfil, type RemoteLead } from '../lib/remoteLeads';
 
 interface RemoteFilaRow { corretorId: string; posicao: number; nome: string; emPlantao: boolean; bloqueado: boolean }
 export interface RemoteTag { id: string; nome: string; cor: string; ordem: number }
@@ -1135,7 +1135,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ leadId: id, leadTab: tab, typing: false });
     if (l && !get().chats[id]) get().fetchMensagens(id);
   },
-  closeLead: () => set({ leadId: null, discardOpen: false, discardWarn: null }),
+  closeLead: () => {
+    // Oka 04/12: card do próprio corretor, de TAREFAS em diante, sem próximo contato marcado → não fecha.
+    // Robô de follow-up rodando conta como tarefa; AGENDADO/FID com a data do compromisso também.
+    const s = get();
+    const l = s.leads.find(x => x.id === s.leadId);
+    const meu = !!l && !!s.me && (l.corretorId ? l.corretorId === s.me.id : l.corretor === s.me.nome);
+    if (l && meu && !s.discardOpen && !foraDoKanban(l) && !l.proximoContatoEm) {
+      const exige = ['atend', 'credito', 'conversando', 'visitou', 'cobrar_doc', 'pendente', 'aprovado', 'reprovado', 'restricao', 'futuros'].includes(l.col)
+        || (['visita', 'fid'].includes(l.col) && !l.dataVisita);
+      const comRobo = s.execucoesFollowup.some(e => e.leadId === l.id && e.status === 'ativa');
+      if (exige && !comRobo) { s.toast('Marque a data e o horário do próximo contato antes de fechar o card.'); return; }
+    }
+    set({ leadId: null, discardOpen: false, discardWarn: null });
+  },
   setLeadTab: tab => set({ leadTab: tab }),
   setDraft: v => set({ draft: v }),
   fetchMensagens: leadId => {

@@ -173,7 +173,7 @@ async function corretorConectado(imobiliariaId: string, corretorId: string) {
  *  - nos outros casos o card fica onde está (um "ok" em Cobrar Doc não bagunça o funil).
  *  Em todos, o próximo contato vira hoje (mantém data futura que o corretor já marcou), pra aparecer
  *  nas tarefas do corretor. */
-async function devolverPraTarefas(io: SocketServer, ex: Exec, respondeu = false) {
+async function devolverPraTarefas(io: SocketServer, ex: Pick<Exec, 'imobiliariaId' | 'leadId'>, respondeu = false) {
   const [colNovo, colReb, colTarefas] = await Promise.all([
     colunaPorSlug(ex.imobiliariaId, 'novo'), colunaPorSlug(ex.imobiliariaId, 'rebatida'), colunaPorSlug(ex.imobiliariaId, 'atend'),
   ]);
@@ -299,7 +299,9 @@ export async function dispararGatilhoLeadNovo(io: SocketServer, imobiliariaId: s
 export async function pausarPorResposta(io: SocketServer, imobiliariaId: string, leadId: string) {
   try {
     const ex = await execucaoAtiva(leadId);
-    if (!ex) return;
+    // Oka 04/12: sem robô rodando, lead em LEAD NOVO/REBATIDA que responde também vai pra TAREFAS com tarefa
+    // pra agora (antes ficava parado em LEAD NOVO sem tarefa e o corretor não achava em "atrasados")
+    if (!ex) { await devolverPraTarefas(io, { imobiliariaId, leadId }, true); return; }
     await marcarRespondeu(io, ex);
   } catch (e) {
     console.error('followup resposta:', (e as Error).message);
