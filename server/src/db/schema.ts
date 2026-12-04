@@ -660,6 +660,8 @@ export const followupExecucoes = pgTable('followup_execucoes', {
   enviandoPasso: integer('enviando_passo'),
   enviandoDesde: timestamp('enviando_desde', { withTimezone: true }),
   finalizadoEm: timestamp('finalizado_em', { withTimezone: true }),
+  // retomado pelo corretor: só mensagem DEPOIS disso conta como "corretor assumiu" (antes a conversa velha parava o robô na hora)
+  retomadoEm: timestamp('retomado_em', { withTimezone: true }),
 }, table => ({
   leadIdx: index('followup_execucoes_lead_id_idx').on(table.leadId),
   corretorIdx: index('followup_execucoes_corretor_id_idx').on(table.corretorId),
@@ -1061,3 +1063,14 @@ export const conhecimentoPerguntas = pgTable('conhecimento_perguntas', {
 }, table => ({
   imobIdx: index('conhecimento_perguntas_imob_idx').on(table.imobiliariaId),
 }));
+
+/** Quem ligou/desligou o "disponível na roleta" de quem e quando (dono 04/12: Barbara saiu da roleta e ninguém sabia como). */
+export const plantaoLog = pgTable('plantao_log', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  imobiliariaId: uuid('imobiliaria_id').notNull(),
+  corretorId: uuid('corretor_id').notNull(),
+  ligou: boolean('ligou').notNull(),
+  porId: uuid('por_id'),
+  origem: text('origem').notNull().default('tela'),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+}, t => ({ corrIdx: index('plantao_log_corretor_idx').on(t.corretorId, t.criadoEm) }));

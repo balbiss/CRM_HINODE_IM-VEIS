@@ -123,7 +123,9 @@ export default function Kanban() {
 
   const leads = useMemo(() => {
     // v1: descartado, descarte ou venda esperando aprovação não aparecem no Kanban
-    const noFunil = allLeads.filter(l => !foraDoKanban(l));
+    // dono 04/12: o REBATIDA mostrava o bolsão inteiro (6.676 leads sem corretor). No Kanban fica só a rebatida
+    // que tem corretor (a que ele puxou); os sem corretor ficam na tela Bolsão / Rebatidas.
+    const noFunil = allLeads.filter(l => !foraDoKanban(l) && !(l.col === 'rebatida' && !l.corretor));
     let base = isManager
       ? (kbCorretor !== 'Todos os corretores' ? noFunil.filter(l => l.corretor === kbCorretor) : noFunil)
       : noFunil.filter(l => l.corretor === meNome);

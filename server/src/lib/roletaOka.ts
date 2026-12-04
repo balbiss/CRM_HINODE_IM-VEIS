@@ -10,7 +10,7 @@
 import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import type { Server as SocketServer } from 'socket.io';
 import { db } from '../db/client.js';
-import { perfis, filasAtendimento, leads, colunasKanban, distribuicaoLog, mensagensWhatsapp } from '../db/schema.js';
+import { perfis, filasAtendimento, leads, colunasKanban, distribuicaoLog, mensagensWhatsapp, plantaoLog } from '../db/schema.js';
 import { registrarEvento } from './eventos.js';
 import { notificar } from './notificar.js';
 
@@ -113,6 +113,7 @@ export async function desligarFimDeExpediente(io: SocketServer, agora = new Date
   const vencidos = await db.update(perfis).set({ emPlantao: false, plantaoLiberadoAte: null })
     .where(and(eq(perfis.emPlantao, true), isNotNull(perfis.plantaoLiberadoAte), lte(perfis.plantaoLiberadoAte, agora)))
     .returning({ id: perfis.id, imobiliariaId: perfis.imobiliariaId });
+  if (vencidos.length) await db.insert(plantaoLog).values(vencidos.map(p => ({ imobiliariaId: p.imobiliariaId, corretorId: p.id, ligou: false, origem: 'liberacao_venceu' }))).catch(() => {});
   for (const p of vencidos) {
     io.to('imobiliaria:' + p.imobiliariaId).emit('fila:atualizada', { corretorId: p.id, emPlantao: false });
     io.to('imobiliaria:' + p.imobiliariaId).emit('roletas:mudou', {});
@@ -125,6 +126,7 @@ export async function desligarFimDeExpediente(io: SocketServer, agora = new Date
   const desligados = await db.update(perfis).set({ emPlantao: false, plantaoLiberadoAte: null })
     .where(and(eq(perfis.emPlantao, true), sql`(${perfis.plantaoLiberadoAte} is null or ${perfis.plantaoLiberadoAte} <= ${agora.toISOString()}::timestamptz)`))
     .returning({ id: perfis.id, imobiliariaId: perfis.imobiliariaId });
+  if (desligados.length) await db.insert(plantaoLog).values(desligados.map(p => ({ imobiliariaId: p.imobiliariaId, corretorId: p.id, ligou: false, origem: 'fim_expediente' }))).catch(() => {});
   for (const p of desligados) {
     io.to('imobiliaria:' + p.imobiliariaId).emit('fila:atualizada', { corretorId: p.id, emPlantao: false });
     io.to('imobiliaria:' + p.imobiliariaId).emit('roletas:mudou', {});

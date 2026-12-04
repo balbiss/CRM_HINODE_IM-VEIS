@@ -334,7 +334,7 @@ interface AppState {
   bolsaoDiscard: (id: string, nome: string) => void;
   shuffle: () => void;
   distribuirPendentes: () => Promise<void>;
-  roletaLog: Array<{ tipo?: 'entrega' | 'recusa'; criadoEm: string; origem: string; roletaNome?: string | null; leadNome: string; corretorNome: string; paraNome?: string | null }>;
+  roletaLog: Array<{ tipo?: 'entrega' | 'recusa'; criadoEm: string; origem: string; roletaNome?: string | null; leadNome: string; leadId?: string; leadTelefone?: string | null; corretorNome: string; paraNome?: string | null }>;
   fetchRoletaLog: () => Promise<void>;
   roletas: RemoteRoleta[];
   fetchRoletas: () => Promise<void>;
@@ -984,7 +984,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const token = get().token;
     if (!token) return;
     try {
-      const r = await apiFetch<{ corretorId: string; emPlantao: boolean; aviso?: string | null }>('/api/filas/disponibilidade', token, { method: 'PATCH', body: JSON.stringify({ corretorId }) });
+      const atual = get().fila.find(f => f.corretorId === corretorId);
+      const r = await apiFetch<{ corretorId: string; emPlantao: boolean; aviso?: string | null }>('/api/filas/disponibilidade', token, { method: 'PATCH', body: JSON.stringify(atual ? { corretorId, ligar: !atual.ativo } : { corretorId }) });
       const nome = get().perfisRemotos.find(p => p.id === corretorId)?.nome ?? 'Corretor';
       set(s => ({ fila: s.fila.map(f => (f.corretorId === corretorId ? { ...f, ativo: r.emPlantao } : f)) }));
       get().toast(r.aviso || nome + (r.emPlantao ? ' está online na roleta' : ' saiu da roleta'));
@@ -1221,7 +1222,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const res = await apiFetch<{ corretorId: string; emPlantao: boolean; aviso?: string | null }>('/api/filas/disponibilidade', token, {
         method: 'PATCH',
-        body: JSON.stringify({ corretorId: f.corretorId }),
+        body: JSON.stringify({ corretorId: f.corretorId, ligar: !f.ativo }),
       });
       set(s => ({ fila: s.fila.map((x, i) => (i === index ? { ...x, ativo: res.emPlantao } : x)) }));
       get().toast(res.aviso || f.nome + (res.emPlantao ? ' entrou na roleta' : ' saiu da roleta'));
@@ -1240,11 +1241,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!token || !me) return;
     const naFila = get().fila.find(f => f.corretorId === me.id);
     const ativoAgora = naFila ? naFila.ativo : !!me.emPlantao;
-    void ativoAgora;
+
     try {
       const res = await apiFetch<{ corretorId: string; emPlantao: boolean; aviso?: string | null }>('/api/filas/disponibilidade', token, {
         method: 'PATCH',
-        body: JSON.stringify({ corretorId: me.id }),
+        body: JSON.stringify({ corretorId: me.id, ligar: !ativoAgora }),
       });
       if (res.aviso) get().toast(res.aviso);
       set(s => ({

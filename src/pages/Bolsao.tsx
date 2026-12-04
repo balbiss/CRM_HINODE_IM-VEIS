@@ -210,7 +210,11 @@ export default function Bolsao() {
           {logVisivel.map((r, i) => (
             <div key={i} style={{ display: 'flex', gap: 14, padding: '11px 18px', borderBottom: '1px solid var(--line)', fontSize: 13, flexWrap: 'wrap' }}>
               <span style={{ width: 110, color: 'var(--muted)' }}>{dataHoraCurta(r.criadoEm)}</span>
-              <span style={{ flex: 1, minWidth: 140, fontWeight: 600 }}>{r.leadNome}</span>
+              {/* dono 04/12: clicar abre o card; telefone junto pra achar o lead */}
+              <button onClick={() => r.leadId && openLead(r.leadId)} title='Abrir o card' style={{ flex: 1, minWidth: 140, textAlign: 'left', background: 'none', border: 'none', padding: 0, cursor: r.leadId ? 'pointer' : 'default', color: 'inherit' }}>
+                <span style={{ fontWeight: 600, textDecoration: r.leadId ? 'underline' : 'none', textDecorationColor: 'var(--line)' }}>{r.leadNome}</span>
+                {r.leadTelefone && <span style={{ display: 'block', fontSize: 12, color: 'var(--muted)' }}>{r.leadTelefone}</span>}
+              </button>
               <span style={{ flex: 1, minWidth: 120 }}>{r.corretorNome}{r.paraNome ? ' → ' + r.paraNome : ''}</span>
               <span style={{ color: 'var(--muted)' }}>{r.tipo === 'recusa' ? (r.origem === 'sem_resposta' ? 'Não respondeu a tempo' : 'Recusou') : ORIGEM[r.origem] ?? (r.origem.startsWith('oka:') ? 'CRM antigo' : r.origem)}</span>
             </div>

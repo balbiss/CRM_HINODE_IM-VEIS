@@ -356,7 +356,7 @@ export async function mudarExecucao(io: SocketServer, ex: Exec, acao: 'pausada' 
     if (alvo >= total) return;
     // 1ª mensagem ainda não saiu → agora; senão na leva atual/próxima
     await db.update(followupExecucoes).set({
-      status: 'ativa', resultado: null, motivoFim: null, finalizadoEm: null, tentativasErro: 0, passoAtual: alvo,
+      status: 'ativa', resultado: null, motivoFim: null, finalizadoEm: null, tentativasErro: 0, passoAtual: alvo, retomadoEm: new Date(),
       enviandoPasso: null, enviandoDesde: null, reservadoEm: null,
       proximoEnvioEm: lista[alvo]?.horaEnvio ? vencimentoComHora(lista[alvo], new Date(), true) : alvo === 0 ? new Date() : janelaEnvio(new Date()),
     }).where(eq(followupExecucoes.id, ex.id));
@@ -406,8 +406,11 @@ async function limparParados(io: SocketServer) {
       }
       continue;
     }
+    // depois de retomado, só conta o que veio depois da retomada (LETICIA 04/12: a conversa antiga do corretor
+    // parava o robô em 1 min, 8 vezes seguidas)
+    const desde = ex.retomadoEm && +ex.retomadoEm > +ex.iniciadoEm ? ex.retomadoEm : ex.iniciadoEm;
     const msgs = await db.select({ direcao: mensagensWhatsapp.direcao, canal: mensagensWhatsapp.canal }).from(mensagensWhatsapp)
-      .where(and(eq(mensagensWhatsapp.leadId, ex.leadId), gt(mensagensWhatsapp.enviadoEm, ex.iniciadoEm)));
+      .where(and(eq(mensagensWhatsapp.leadId, ex.leadId), gt(mensagensWhatsapp.enviadoEm, desde)));
     if (msgs.some(m => m.direcao === 'in')) { await marcarRespondeu(io, ex); continue; }
     if (msgs.some(m => m.direcao === 'out' && m.canal !== 'followup')) {
       await finalizar(io, ex, 'pausado_corretor', 'corretor assumiu a conversa', {

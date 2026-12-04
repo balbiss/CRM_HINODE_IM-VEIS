@@ -72,7 +72,10 @@ const publico = (p: string) => p.startsWith('/api/captacao/site') || p.startsWit
 app.use(compression());
 app.use((req, res, next) => (publico(req.path) ? corsPublico : corsRestrito)(req, res, next));
 // Webhook da Meta: guarda o corpo bruto pra conferir a assinatura (x-hub-signature-256).
+// limit: webhook do WAHA com miniatura (anúncio clique-pro-WhatsApp, foto, vídeo) passa de 100 KB (o padrão);
+// o Express recusava (413), o WAHA desistia depois de 16 tentativas e a mensagem sumia sem abrir card (dono 04/12)
 app.use(express.json({
+  limit: '25mb',
   verify: (req, _res, buf) => { if (/^\/api\/(webhooks\/facebook|whatsapp-oficial\/webhook)/.test((req as express.Request).originalUrl || '')) (req as unknown as { rawBody: Buffer }).rawBody = buf; },
 }));
 

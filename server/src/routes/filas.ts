@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { and, asc, eq } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db/client.js';
-import { filasAtendimento, roletas, perfis, imobiliarias, distribuicaoLog, leads, recusasLead } from '../db/schema.js';
+import { filasAtendimento, roletas, perfis, imobiliarias, distribuicaoLog, leads, recusasLead, plantaoLog } from '../db/schema.js';
 import { desc } from 'drizzle-orm';
 import { requireAuth } from '../middleware/auth.js';
 import { isBusinessHoursOpen, horarioAtendimentoLabel } from '../lib/schedule.js';
@@ -48,6 +48,8 @@ export function filasRouter(io: SocketServer) {
         origem: distribuicaoLog.origem,
         roletaNome: roletas.nome,
         leadNome: leads.nome,
+        leadId: leads.id,
+        leadTelefone: leads.telefone,
         corretorNome: perfis.nome,
         corretorId: distribuicaoLog.corretorId,
       })
@@ -63,7 +65,7 @@ export function filasRouter(io: SocketServer) {
     const baseR = eq(recusasLead.imobiliariaId, imobiliariaId);
     const recusas = await db.select({
       criadoEm: recusasLead.criadoEm, motivo: recusasLead.motivo,
-      leadNome: leads.nome, corretorNome: perfis.nome, corretorId: recusasLead.corretorId, paraNome: para.nome,
+      leadNome: leads.nome, leadId: leads.id, leadTelefone: leads.telefone, corretorNome: perfis.nome, corretorId: recusasLead.corretorId, paraNome: para.nome,
     }).from(recusasLead)
       .innerJoin(leads, eq(leads.id, recusasLead.leadId))
       .innerJoin(perfis, eq(perfis.id, recusasLead.corretorId))
@@ -78,7 +80,8 @@ export function filasRouter(io: SocketServer) {
     res.json(tudo);
   });
 
-  const toggleSchema = z.object({ corretorId: z.string().uuid() });
+  // ligar: estado que a tela quer (antes só invertia — 2 toques no celular ou 2 abas abertas desligavam sem querer)
+  const toggleSchema = z.object({ corretorId: z.string().uuid(), ligar: z.boolean().optional() });
 
   router.patch('/disponibilidade', async (req, res) => {
     const parsed = toggleSchema.safeParse(req.body);
@@ -95,6 +98,10 @@ export function filasRouter(io: SocketServer) {
     if (!alvo) return res.status(404).json({ error: 'Corretor não encontrado' });
 
     const vaiLigar = !alvo.emPlantao;
+    if (parsed.data.ligar !== undefined && parsed.data.ligar !== vaiLigar) {
+      // já está no estado pedido: não mexe (era o 2º toque que desligava)
+      return res.json({ corretorId: alvo.id, emPlantao: alvo.emPlantao, aviso: null });
+    }
     // Fora do expediente só o DONO liga alguém (pedido do dono, 11/2026) — vale até o fim do dia.
     const liberacaoDoDono = vaiLigar && !expedienteAberto() && role === 'dono';
     if (vaiLigar) {
@@ -131,6 +138,9 @@ export function filasRouter(io: SocketServer) {
       await db.update(perfis).set({ emPlantao: false, plantaoLiberadoAte: null }).where(eq(perfis.id, parsed.data.corretorId));
     }
     const [row] = await db.select().from(perfis).where(eq(perfis.id, parsed.data.corretorId)).limit(1);
+    if (row.emPlantao !== alvo.emPlantao) {
+      await db.insert(plantaoLog).values({ imobiliariaId, corretorId: row.id, ligou: row.emPlantao, porId: sub }).catch(e => console.error('plantao log:', e.message));
+    }
 
     io.to('imobiliaria:' + imobiliariaId).emit('fila:atualizada', { corretorId: row.id, emPlantao: row.emPlantao });
     io.to('imobiliaria:' + imobiliariaId).emit('roletas:mudou', {});
