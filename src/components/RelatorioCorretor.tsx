@@ -47,10 +47,12 @@ export function RelatorioCorretor() {
   useEffect(() => {
     if (!corretorId) return;
     setCarregando(true);
+    let valendo = true; // resposta de um filtro antigo não sobrescreve a do atual
     apiFetch<RelatorioCorretorDados>('/api/relatorios/corretor?corretorId=' + corretorId + '&de=' + de + '&ate=' + ate, token)
-      .then(setRelatorio)
-      .catch(() => setRelatorio(null))
-      .finally(() => setCarregando(false));
+      .then(r => { if (valendo) setRelatorio(r); })
+      .catch(() => { if (valendo) setRelatorio(null); })
+      .finally(() => { if (valendo) setCarregando(false); });
+    return () => { valendo = false; };
   }, [corretorId, de, ate, token]);
 
   const maxCampanha = Math.max(1, ...(relatorio?.porCampanha.map(c => c.total) ?? [1]));

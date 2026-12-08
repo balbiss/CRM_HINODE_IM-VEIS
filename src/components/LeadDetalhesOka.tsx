@@ -88,10 +88,15 @@ export function LeadDetalhesOka({ lead: L }: { lead: Lead }) {
         {/* 1. CONTATO — azul */}
         <Bloco cor="azul">
           <div data-modal-grid style={grid}>
-            <div>
-              <label style={rotuloCss}>Campanha original do lead</label>
-              <div style={{ ...inputCss, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={L.campanha}>{L.campanha || '—'}</div>
-            </div>
+            {/* dono/gerente corrigem a campanha (lead de WhatsApp chega em branco); corretor só vê */}
+            {isManager ? (
+              <Campo rotulo="Campanha original do lead" valor={L.campanha ?? ''} onSalvar={v => salvar('campanha', v.trim(), L.campanha)} />
+            ) : (
+              <div>
+                <label style={rotuloCss}>Campanha original do lead</label>
+                <div style={{ ...inputCss, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={L.campanha}>{L.campanha || '—'}</div>
+              </div>
+            )}
             <Campo rotulo="Nome completo" valor={L.nome} onSalvar={v => v.trim() && salvar('nome', v.trim(), L.nome)} />
             <Campo rotulo="Telefone / WhatsApp" valor={L.tel} onSalvar={v => v.trim().length >= 8 && salvar('telefone', v.trim(), L.tel)} />
             <Campo rotulo="E-mail" valor={L.email} onSalvar={v => salvar('email', v.trim() || undefined, L.email || undefined)} />

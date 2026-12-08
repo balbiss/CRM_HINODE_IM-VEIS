@@ -339,6 +339,7 @@ export default function Followup() {
                     <p style={fieldLabel}>Passos da régua</p>
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>Variáveis: {'{nome} {corretor} {origem} {bairro} {imovel_titulo} {imovel_preco} {imovel_foto} {criativo}'}</span>
                   </div>
+                  <p style={{ fontSize: 11.5, color: 'var(--muted)', margin: '-4px 0 10px' }}>Variações: escreva <b>{'{Oi|Olá|E aí}'}</b> e o robô sorteia uma pra cada cliente. Use bastante: mensagem igual pra muita gente em sequência faz o WhatsApp restringir o número.</p>
                   <AvisoCriativo />
                   <div style={{ height: 12 }} />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

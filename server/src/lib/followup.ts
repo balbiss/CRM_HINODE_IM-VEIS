@@ -121,8 +121,16 @@ export function vencimentoDoPasso(p: Pick<Passo, 'baseAtraso' | 'atrasoMinutos' 
 export function primeiroNome(nome: string | null | undefined) {
   return String(nome || '').trim().split(/\s+/)[0] || '';
 }
+/** Variações: {Oi|Olá|E aí} → o robô sorteia uma por lead. Mensagens idênticas pra muita gente em
+ *  sequência é o que o WhatsApp lê como disparo em massa (Oka 08/12: número da Bárbara restringido). */
+export function sortearVariacoes(texto: string) {
+  return String(texto || '').replace(/\{([^{}|]*\|[^{}]*)\}/g, (_m, g: string) => {
+    const op = g.split('|');
+    return op[Math.floor(Math.random() * op.length)];
+  });
+}
 export function renderTemplate(texto: string, vars: Record<string, string>) {
-  return String(texto || '').replace(/\{(\w+)\}/g, (_m, k: string) => vars[k.toLowerCase()] ?? '');
+  return sortearVariacoes(String(texto || '')).replace(/\{(\w+)\}/g, (_m, k: string) => vars[k.toLowerCase()] ?? '');
 }
 /** Compatível com quem já chamava (Agente de IA / templates da v2 com {{nome}}). */
 export function resolverVars(texto: string, ctx: { leadNome: string; corretorNome?: string | null; imobNome?: string | null; imovel?: string | null }): string {
@@ -553,6 +561,13 @@ async function enviarPasso(io: SocketServer, ex: Exec): Promise<boolean> {
       texto: texto || null, anexoUrl, anexoTipo, anexoNome,
     });
   }
+  // Oka 08/12: o check-exists do WAHA às vezes diz 'não existe' pra número que JÁ recebeu (entregue) ou mandou
+  // mensagem pra gente (ex.: conta do corretor restrita, instabilidade). Nesse caso não marca 'sem WhatsApp':
+  // conta como falha temporária e tenta de novo em 5 min.
+  if (!r.enviado && r.erro === 'NUMERO_INEXISTENTE' && await jaConversou(lead.id)) {
+    await registrarErro(io, ex, 'o WhatsApp não confirmou o número agora (ele já recebeu mensagens antes); tentando de novo');
+    return false;
+  }
   if (!r.enviado && r.erro === 'NUMERO_INEXISTENTE') {
     // Oka 04/12 (Matheus): o WhatsApp respondeu que o número não existe. Tentar de novo não adianta, e a regra
     // dos 5 min passava o lead de corretor em corretor. Agora: marca o lead, para o robô, fica com o corretor
@@ -594,7 +609,12 @@ async function registrarEnvio(io: SocketServer, ex: Exec, texto: string, waMessa
   await db.insert(followupEnvios).values({ execucaoId: ex.id, passoOrdem: ex.passoAtual + 1, conteudoEnviado: texto, waMessageId, mensagemId });
   // passo pulado (nada saiu pro lead): não conta como chamada nem segura o ritmo do corretor
   if (!pulado) {
-    const liberado = new Date(+agora + (40 + Math.floor(Math.random() * 21)) * 1000);
+    // quem nunca respondeu = contato frio: intervalo bem maior entre um e outro no mesmo número (2 a 4 min),
+    // pra não parecer disparo em massa; conversa já aberta segue no ritmo de 40–60s.
+    const [resp] = await db.select({ id: mensagensWhatsapp.id }).from(mensagensWhatsapp)
+      .where(and(eq(mensagensWhatsapp.leadId, ex.leadId), eq(mensagensWhatsapp.direcao, 'in'))).limit(1);
+    const seg = resp ? 40 + Math.floor(Math.random() * 21) : 120 + Math.floor(Math.random() * 121);
+    const liberado = new Date(+agora + seg * 1000);
     await db.insert(followupRitmoCorretor).values({ corretorId: ex.corretorId!, liberadoEm: liberado })
       .onConflictDoUpdate({ target: followupRitmoCorretor.corretorId, set: { liberadoEm: liberado } });
     const [l] = await db.update(leads).set({
@@ -644,6 +664,13 @@ async function registrarEnvio(io: SocketServer, ex: Exec, texto: string, waMessa
 }
 
 /** v1 followup_registrar_erro: tenta de novo em 5 min; na 3ª falha trava e avisa corretor + gestão. */
+/** O lead já trocou mensagem de verdade com a gente (recebeu com entrega confirmada ou respondeu)? */
+async function jaConversou(leadId: string) {
+  const [m] = await db.select({ id: mensagensWhatsapp.id }).from(mensagensWhatsapp).where(and(eq(mensagensWhatsapp.leadId, leadId),
+    sql`((${mensagensWhatsapp.direcao} = 'out' and ${mensagensWhatsapp.ackStatus} >= 2 and ${mensagensWhatsapp.waMessageId} is not null) or ${mensagensWhatsapp.direcao} = 'in')`)).limit(1);
+  return !!m;
+}
+
 async function registrarErro(io: SocketServer, ex: Exec, erro: string) {
   const [atual] = await db.select().from(followupExecucoes).where(and(eq(followupExecucoes.id, ex.id), eq(followupExecucoes.status, 'ativa'))).limit(1);
   if (!atual) return;

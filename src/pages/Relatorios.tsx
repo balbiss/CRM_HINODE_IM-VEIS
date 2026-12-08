@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store/appStore';
 import { useRoleInfo } from '../lib/selectors';
 import { BRL } from '../lib/format';
@@ -107,16 +107,20 @@ export default function Relatorios() {
     apiFetch<{ cidades: string[]; campanhas: string[] }>('/api/relatorios-oka/filtros', token).then(setOpcoes).catch(() => {});
   }, [token]);
 
+  // Só vale a resposta do ÚLTIMO filtro pedido: trocar do mês pra um dia fazia a consulta do mês
+  // (mais pesada) chegar depois e sobrescrever a do dia (Oka 08/12: 07/12 mostrava 226, eram 30).
+  const pedido = useRef(0);
   const carregar = useCallback(() => {
     if (!token || !periodoOk) return;
+    const meu = ++pedido.current;
     setCarregando(true);
     setErro(null);
     Promise.all([
       apiFetch<RelV2>('/api/relatorios?' + qs, token),
       apiFetch<RelV1>('/api/relatorios-oka?' + qs, token),
-    ]).then(([a, b]) => { setV2(a); setV1(b); })
-      .catch(e => setErro((e as Error).message || 'Não foi possível carregar o relatório'))
-      .finally(() => setCarregando(false));
+    ]).then(([a, b]) => { if (meu === pedido.current) { setV2(a); setV1(b); } })
+      .catch(e => { if (meu === pedido.current) setErro((e as Error).message || 'Não foi possível carregar o relatório'); })
+      .finally(() => { if (meu === pedido.current) setCarregando(false); });
   }, [token, qs, periodoOk, toast]);
   useEffect(carregar, [carregar]);
 

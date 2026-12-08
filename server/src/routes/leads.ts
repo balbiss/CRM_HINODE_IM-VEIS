@@ -70,7 +70,10 @@ export function leadsRouter(io: SocketServer) {
   router.post('/', async (req, res) => {
     const parsed = createSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos' });
-    const { imobiliariaId, nome } = req.auth!;
+    const { imobiliariaId, nome, role, sub } = req.auth!;
+    // corretor que cadastra o lead fica com ele (a tela dele nem mostra o campo Corretor);
+    // antes ficava sem atribuição e só dono/gerente viam.
+    if (role === 'corretor') parsed.data.corretorId = sub;
 
     // Se veio ligado a um imóvel, puxa título/valor/subtítulo/finalidade reais dele.
     const extra: Record<string, unknown> = {};
@@ -86,6 +89,7 @@ export function leadsRouter(io: SocketServer) {
     }
     const [row] = await db.insert(leads).values({
       ...parsed.data, ...extra, imobiliariaId,
+      ...(parsed.data.corretorId ? { dataAtribuicao: new Date() } : {}),
       valor: extra.valor != null ? String(extra.valor) : parsed.data.valor?.toString(),
     }).returning();
     registrarEvento(imobiliariaId, row.id, 'criado', 'Lead cadastrado manualmente (canal ' + row.canal + ')', nome);
@@ -391,6 +395,7 @@ export function leadsRouter(io: SocketServer) {
     nome: z.string().min(1).optional(),
     telefone: z.string().min(8).optional(),
     email: z.string().email().optional(),
+    campanha: z.string().max(200).nullable().optional(),
     corretorId: z.string().uuid().nullable().optional(),
     motivoDescarte: z.string().nullable().optional(),
     cadencia: z.string().nullable().optional(),
@@ -414,7 +419,7 @@ export function leadsRouter(io: SocketServer) {
   });
   // Rótulos pro histórico automático (v1: toda mudança no card vira registro, sem o corretor anotar).
   const ROTULOS: Record<string, string> = {
-    nome: 'Nome', telefone: 'Telefone', email: 'E-mail', temperatura: 'Temperatura', telefoneAlternativo: 'Telefone alternativo',
+    nome: 'Nome', campanha: 'Campanha', telefone: 'Telefone', email: 'E-mail', temperatura: 'Temperatura', telefoneAlternativo: 'Telefone alternativo',
     bairroInteresse: 'Bairro de interesse', tipoImovelInteresse: 'Tipo de imóvel', referencia: 'Referência', linkDrive: 'Link do Drive',
     saldoFgts: 'Saldo FGTS', valorEntrada: 'Valor de entrada', rendaDeclarada: 'Renda familiar', dataNascimento: 'Data de nascimento',
     proximoContatoEm: 'Próximo contato', dataVisita: 'Data do compromisso', tipoVisita: 'Tipo de compromisso', statusVisita: 'Status do compromisso',
@@ -436,6 +441,10 @@ export function leadsRouter(io: SocketServer) {
     // corretor só troca o próprio lead de dono via "Transferir" (dono/gerente)
     if (role === 'corretor' && parsed.data.corretorId !== undefined && parsed.data.corretorId !== antes.corretorId) {
       return res.status(403).json({ error: 'Só dono ou gerente transferem lead.' });
+    }
+    // campanha de origem: só dono/gerente corrigem (ex.: lead de WhatsApp que chegou sem campanha)
+    if (role === 'corretor' && parsed.data.campanha !== undefined) {
+      return res.status(403).json({ error: 'Só dono ou gerente mudam a campanha.' });
     }
     const { rendaDeclarada, ...rest } = parsed.data;
     const conv: Record<string, unknown> = { ...rest };
