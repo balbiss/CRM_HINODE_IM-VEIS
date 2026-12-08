@@ -4,7 +4,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { Server as SocketServer } from 'socket.io';
 import { db } from '../db/client.js';
 import { agentesIa, iaTurnos, imobiliarias, imoveis, leads, sessoesWhatsapp, tags } from '../db/schema.js';
-import { MENSAGENS_PADRAO, relatorioReativacao } from '../lib/reativacao.js';
+import { MENSAGENS_PADRAO, MSG_CORRETOR_PADRAO, relatorioReativacao } from '../lib/reativacao.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { cifrar, decifrar } from '../lib/crypto.js';
 import { PERGUNTAS_PADRAO, pausarIa, passarParaRoleta } from '../lib/agenteIa.js';
@@ -187,6 +187,12 @@ export function agenteIaRouter(io: SocketServer) {
     reativarFotosAbertura: z.number().int().min(0).max(8),
     reativarAberturaModo: z.enum(['texto', 'foto_destaque', 'arte']).default('texto'),
     reativarImagemUrl: z.string().url().max(1000).nullable().default(null),
+    reativarLembrete1Horas: z.number().int().min(1).max(72).default(4),
+    reativarLembrete2Horas: z.number().int().min(1).max(120).default(24),
+    reativarLembretesSemResposta: z.number().int().min(0).max(2).default(1),
+    reativarLembretesConversa: z.number().int().min(0).max(2).default(2),
+    reativarMsgCorretorAtiva: z.boolean().default(true),
+    reativarMsgCorretor: z.string().max(700).nullable().default(null),
   });
 
   router.get('/reativacao', async (req, res) => {
@@ -204,7 +210,11 @@ export function agenteIaRouter(io: SocketServer) {
         reativarPrompt: cfg.reativarPrompt, reativarPerguntas: cfg.reativarPerguntas ?? [],
         reativarImovelId: cfg.reativarImovelId, reativarFotosAbertura: cfg.reativarFotosAbertura,
         reativarAberturaModo: cfg.reativarAberturaModo, reativarImagemUrl: cfg.reativarImagemUrl,
+        reativarLembrete1Horas: cfg.reativarLembrete1Horas, reativarLembrete2Horas: cfg.reativarLembrete2Horas,
+        reativarLembretesSemResposta: cfg.reativarLembretesSemResposta, reativarLembretesConversa: cfg.reativarLembretesConversa,
+        reativarMsgCorretorAtiva: cfg.reativarMsgCorretorAtiva, reativarMsgCorretor: cfg.reativarMsgCorretor || MSG_CORRETOR_PADRAO,
       } : null,
+      msgCorretorPadrao: MSG_CORRETOR_PADRAO,
       mensagensPadrao: MENSAGENS_PADRAO,
       numeros,
       imoveis: lista.map(i => ({ id: i.id, titulo: i.titulo, fotos: (i.imagens ?? []).length, capa: (i.imagens ?? [])[0] ?? null })),
@@ -245,6 +255,8 @@ export function agenteIaRouter(io: SocketServer) {
       ...d, reativarPerguntas: perguntasOk, reativarPrompt: d.reativarPrompt.trim(),
       // igual às do sistema = guarda vazio (assim melhorias futuras no texto padrão chegam sozinhas)
       reativarMensagens: JSON.stringify(mensagens) === JSON.stringify(MENSAGENS_PADRAO) ? [] : mensagens,
+      // igual ao padrão = guarda null (melhorias futuras no texto padrão chegam sozinhas)
+      reativarMsgCorretor: !d.reativarMsgCorretor?.trim() || d.reativarMsgCorretor.trim() === MSG_CORRETOR_PADRAO ? null : d.reativarMsgCorretor.trim(),
       atualizadoEm: new Date(),
     }).where(eq(agentesIa.imobiliariaId, imobiliariaId));
     res.json({ ok: true });

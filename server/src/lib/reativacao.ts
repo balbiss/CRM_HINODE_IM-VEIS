@@ -1,7 +1,9 @@
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Server as SocketServer } from 'socket.io';
 import { db } from '../db/client.js';
-import { agentesIa, colunasKanban, imobiliarias, imoveis, leads, perfis, sessoesWhatsapp } from '../db/schema.js';
+import { agentesIa, colunasKanban, imobiliarias, imoveis, leads, mensagensWhatsapp, perfis, sessoesWhatsapp } from '../db/schema.js';
+import { renderTemplate } from './followup.js';
+import { notificar } from './notificar.js';
 import { isBusinessHoursOpen } from './schedule.js';
 import { registrarEvento } from './eventos.js';
 import { resolverChatId } from './waha.js';
@@ -26,7 +28,7 @@ import {
 type Config = typeof agentesIa.$inferSelect;
 type Lead = typeof leads.$inferSelect;
 
-export const STATUS_REATIVACAO = ['aguardando', 'respondeu', 'roleta', 'sem_interesse', 'sem_resposta', 'descadastrou', 'desqualificado', 'sem_whatsapp', 'erro'] as const;
+export const STATUS_REATIVACAO = ['aguardando', 'respondeu', 'roleta', 'sem_interesse', 'sem_resposta', 'parou_de_responder', 'descadastrou', 'desqualificado', 'sem_whatsapp', 'erro'] as const;
 export type StatusReativacao = typeof STATUS_REATIVACAO[number];
 
 export const reativando = (lead: Pick<Lead, 'reativacaoStatus'>) =>
@@ -82,10 +84,11 @@ export async function contextoReativacao(cfg: Config) {
 }
 
 const MOTIVO_DESCARTE: Partial<Record<StatusReativacao, string>> = {
-  sem_resposta: 'Sem Resposta', sem_interesse: 'Sem Interesse', descadastrou: 'Descadastrar',
+  sem_resposta: 'Sem Resposta', parou_de_responder: 'Parou de Responder', sem_interesse: 'Sem Interesse', descadastrou: 'Descadastrar',
 };
 const TEXTO_EVENTO: Partial<Record<StatusReativacao, string>> = {
   sem_resposta: 'Reativação: o cliente não respondeu — voltou pro bolsão (Rebatidas)',
+  parou_de_responder: 'Reativação: o cliente parou de responder no meio da conversa (nem com os lembretes) — voltou pro bolsão (Rebatidas)',
   sem_interesse: 'Reativação: o cliente disse que não tem mais interesse — voltou pro bolsão (Rebatidas)',
   descadastrou: 'Reativação: o cliente pediu pra não receber mais mensagens — foi pra Descadastrar',
   erro: 'Reativação: não deu pra continuar (erro) — voltou pro bolsão (Rebatidas)',
@@ -152,6 +155,80 @@ function dentroDaJanelaDaRoleta(agora = new Date()) {
   const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     .format(agora).split(':').map(Number);
   return h * 60 + m < corte - MARGEM_ANTES_DO_CORTE_MIN;
+}
+
+/** Apresentação padrão que sai do WhatsApp do corretor (aceita {nome} {corretor} {agente} {imobiliaria} e {a|b}). */
+export const MSG_CORRETOR_PADRAO = '{Oi|Olá} {nome}, {tudo bem?|tudo certo?} Aqui é {corretor}, da {imobiliaria} 😊 '
+  + 'A {agente} me passou o que vocês conversaram e agora eu sigo com você por aqui. {Posso te mandar algumas opções?|Qual o melhor horário pra gente conversar?}';
+
+/** Coluna "IA REBATIDA" do Kanban (cria na 1ª vez, logo depois de LEAD NOVO): onde cai o lead que a IA
+ *  reativou e qualificou, pra equipe saber de onde ele veio (pedido do Oka 08/12). */
+export async function colunaIaRebatida(imobiliariaId: string): Promise<string | null> {
+  const [c] = await db.select({ id: colunasKanban.id }).from(colunasKanban)
+    .where(and(eq(colunasKanban.imobiliariaId, imobiliariaId), eq(colunasKanban.slug, 'ia_rebatida'))).limit(1);
+  if (c) return c.id;
+  const [novo] = await db.select({ ordem: colunasKanban.ordem }).from(colunasKanban)
+    .where(and(eq(colunasKanban.imobiliariaId, imobiliariaId), eq(colunasKanban.slug, 'novo'))).limit(1);
+  const ordem = (novo?.ordem ?? 0) + 1;
+  await db.update(colunasKanban).set({ ordem: sql`${colunasKanban.ordem} + 1` })
+    .where(and(eq(colunasKanban.imobiliariaId, imobiliariaId), sql`${colunasKanban.ordem} >= ${ordem}`));
+  const [nova] = await db.insert(colunasKanban).values({ imobiliariaId, titulo: 'IA REBATIDA', slug: 'ia_rebatida', ordem, cor: '#B5652F' }).returning({ id: colunasKanban.id });
+  return nova?.id ?? null;
+}
+
+/** Lead que a IA reativou caiu pra um corretor: manda a apresentação pelo WhatsApp DELE (abre a conversa
+ *  no celular do corretor, já com contexto), no lugar do follow-up genérico de "lead novo".
+ *  Devolve false se não mandou (desligado, lead antigo ou WhatsApp do corretor fora do ar). */
+export async function apresentarCorretor(io: SocketServer, imobiliariaId: string, leadId: string, corretorId: string): Promise<boolean> {
+  const [antes] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
+  if (!antes || antes.reativacaoStatus !== 'roleta' || !antes.reativacaoEm || Date.now() - +antes.reativacaoEm > 3 * 86400000) return false;
+  // espera a IA se despedir ("fulano já te chama") e chama como uma pessoa faria, uns segundos depois
+  const desde = new Date();
+  await dormir(rand(40, 70) * 1000);
+  const [lead] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
+  if (!lead || lead.corretorId !== corretorId) return true; // mudou de corretor: quem recebeu agora se apresenta
+  const [jaFalou] = await db.select({ id: mensagensWhatsapp.id }).from(mensagensWhatsapp).where(and(eq(mensagensWhatsapp.leadId, leadId),
+    eq(mensagensWhatsapp.direcao, 'out'), eq(mensagensWhatsapp.canal, 'corretor'), sql`${mensagensWhatsapp.enviadoEm} >= ${desde.toISOString()}::timestamptz`)).limit(1);
+  if (jaFalou) return true; // o corretor já chamou o cliente por conta própria
+  const [cfg] = await db.select().from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
+  if (!cfg?.reativarMsgCorretorAtiva) return false;
+  const [corr] = await db.select({ nome: perfis.nome }).from(perfis).where(eq(perfis.id, corretorId)).limit(1);
+  const [imob] = await db.select({ nome: imobiliarias.nome }).from(imobiliarias).where(eq(imobiliarias.id, imobiliariaId)).limit(1);
+  const texto = renderTemplate(cfg.reativarMsgCorretor?.trim() || MSG_CORRETOR_PADRAO, {
+    nome: primeiroNome(lead.nome), corretor: primeiroNome(corr?.nome ?? null), agente: cfg.nomeAgente || 'assistente', imobiliaria: imob?.nome ?? '',
+  }).replace(/\s+([,.!?])/g, '$1').trim();
+  const { despacharPeloWhatsapp } = await import('../routes/whatsapp.js');
+  const r = await despacharPeloWhatsapp({ imobiliariaId, leadId, telefone: lead.telefone, corretorId, sessaoWhatsappId: null, texto });
+  if (!r.enviado) {
+    registrarEvento(imobiliariaId, leadId, 'ia', 'Não deu pra mandar a apresentação pelo WhatsApp do corretor (' + (r.erro || 'falha') + '). Chame o cliente.', 'Agente de IA');
+    await notificar({ perfilId: corretorId, leadId, tipo: 'followup_erro', titulo: (lead.nome || lead.telefone) + ': chame o cliente — a IA qualificou e passou pra você' });
+    return false;
+  }
+  const [msg] = await db.insert(mensagensWhatsapp).values({
+    leadId, direcao: 'out', canal: 'followup', enviadoPor: corretorId, ackStatus: r.waMessageId ? 2 : 1,
+    waMessageId: r.waMessageId ?? null, waChave: r.waChave ?? null, lida: true, texto,
+  }).onConflictDoNothing().returning();
+  if (msg) io.to('imobiliaria:' + imobiliariaId).emit('mensagem:created', msg);
+  registrarEvento(imobiliariaId, leadId, 'ia', 'Apresentação enviada pelo WhatsApp de ' + (corr?.nome ?? 'corretor') + ': a conversa já está aberta no celular do corretor', 'Agente de IA');
+  return true;
+}
+
+/** Lembrete só sai na mesma janela da reativação: horário da imobiliária + roleta aberta até 1 h antes do corte. */
+export async function podeMandarLembrete(imobiliariaId: string) {
+  const [imob] = await db.select({ h: imobiliarias.horarioAtendimento }).from(imobiliarias).where(eq(imobiliarias.id, imobiliariaId)).limit(1);
+  return isBusinessHoursOpen(imob?.h) && dentroDaJanelaDaRoleta();
+}
+
+/** Instrução pra IA escrever o lembrete olhando a conversa (não é texto fixo). */
+export function instrucaoLembrete(n: number, total: number, nuncaRespondeu: boolean) {
+  return [
+    'LEMBRETE ' + n + ' DE ' + total + ': o cliente não respondeu à sua última mensagem.',
+    nuncaRespondeu
+      ? 'Ele ainda não respondeu nada desde a primeira mensagem. Escreva UMA mensagem curta (1 ou 2 frases), leve e diferente da primeira, perguntando de um jeito simples se ele ainda pensa em imóvel. Não repita a primeira mensagem nem se apresente de novo.'
+      : 'Ele parou de responder no meio da conversa. Escreva UMA mensagem curta (1 ou 2 frases) retomando de onde parou: se ficou uma pergunta sem resposta, refaça de outro jeito, mais simples. Não repita nenhuma mensagem anterior e não se apresente de novo.',
+    n >= total ? 'É o último lembrete: deixe a porta aberta (ex.: se preferir, me chama quando for melhor pra você).' : '',
+    'Sem pressão, sem dizer que é lembrete ou mensagem automática, sem encerrar a conversa nem passar pro corretor.',
+  ].filter(Boolean).join(' ');
 }
 
 const proximoEnvio = new Map<string, number>();
@@ -305,14 +382,15 @@ export async function relatorioReativacao(imobiliariaId: string, dias: number, d
   return {
     hoje: await chamadosHoje(imobiliariaId),
     elegiveis,
-    chamados: conta('aguardando', 'respondeu', 'roleta', 'sem_interesse', 'sem_resposta', 'descadastrou', 'desqualificado', 'erro'),
+    chamados: conta('aguardando', 'respondeu', 'roleta', 'sem_interesse', 'sem_resposta', 'parou_de_responder', 'descadastrou', 'desqualificado', 'erro'),
     aguardando: conta('aguardando'),
     conversando: conta('respondeu'),
-    responderam: conta('respondeu', 'roleta', 'sem_interesse', 'descadastrou', 'desqualificado'),
+    responderam: conta('respondeu', 'parou_de_responder', 'roleta', 'sem_interesse', 'descadastrou', 'desqualificado'),
     roleta: conta('roleta'),
     avancaram: av?.n ?? 0,
     semInteresse: conta('sem_interesse', 'desqualificado'),
     semResposta: conta('sem_resposta'),
+    pararam: conta('parou_de_responder'),
     descadastrou: conta('descadastrou'),
     semWhatsapp: conta('sem_whatsapp'),
     ultimos,

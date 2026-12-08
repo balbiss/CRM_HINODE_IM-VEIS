@@ -15,13 +15,15 @@ type Config = {
   reativarHorasResposta: number; reativarMensagens: string[]; reativarPrompt: string; reativarPerguntas: Pergunta[];
   reativarImovelId: string | null; reativarFotosAbertura: number;
   reativarAberturaModo: 'texto' | 'foto_destaque' | 'arte'; reativarImagemUrl: string | null;
+  reativarLembrete1Horas: number; reativarLembrete2Horas: number; reativarLembretesSemResposta: number; reativarLembretesConversa: number;
+  reativarMsgCorretorAtiva: boolean; reativarMsgCorretor: string;
 };
 type Numero = { id: string; rotulo: string | null; numero: string | null; status: string };
 type Imovel = { id: string; titulo: string; fotos: number; capa: string | null };
-type Resposta = { agenteAtivo: boolean; config: Config | null; mensagensPadrao: string[]; numeros: Numero[]; imoveis: Imovel[] };
+type Resposta = { agenteAtivo: boolean; config: Config | null; mensagensPadrao: string[]; msgCorretorPadrao?: string; numeros: Numero[]; imoveis: Imovel[] };
 type Relatorio = {
   hoje: number; elegiveis: number; chamados: number; aguardando: number; conversando: number; responderam: number; roleta: number;
-  avancaram: number; semInteresse: number; semResposta: number; descadastrou: number; semWhatsapp: number;
+  avancaram: number; semInteresse: number; semResposta: number; pararam?: number; descadastrou: number; semWhatsapp: number;
   ultimos: { id: string; nome: string; telefone: string; status: string; em: string; corretor: string | null; coluna: string | null }[];
 };
 
@@ -32,6 +34,7 @@ const STATUS: Record<string, { t: string; cor: string }> = {
   sem_interesse: { t: 'Sem interesse', cor: 'var(--muted)' },
   desqualificado: { t: 'Desqualificado', cor: 'var(--muted)' },
   sem_resposta: { t: 'Não respondeu', cor: 'var(--muted)' },
+  parou_de_responder: { t: 'Parou de responder', cor: 'var(--muted)' },
   descadastrou: { t: 'Pediu pra parar', cor: 'var(--terra)' },
   erro: { t: 'Erro no envio', cor: 'var(--terra)' },
 };
@@ -47,6 +50,8 @@ const PADRAO: Config = {
   reativarAtivo: false, reativarLimiteDia: 30, reativarSessaoId: null, reativarDiasParado: 30, reativarHorasResposta: 48,
   reativarMensagens: [], reativarPrompt: '', reativarPerguntas: [], reativarImovelId: null, reativarFotosAbertura: 3,
   reativarAberturaModo: 'texto', reativarImagemUrl: null,
+  reativarLembrete1Horas: 4, reativarLembrete2Horas: 24, reativarLembretesSemResposta: 1, reativarLembretesConversa: 2,
+  reativarMsgCorretorAtiva: true, reativarMsgCorretor: '',
 };
 
 function Numero({ titulo, valor, sub, destaque }: { titulo: string; valor: number | string; sub?: string; destaque?: boolean }) {
@@ -75,7 +80,7 @@ export default function ReativacaoIa() {
 
   const carregar = () => apiFetch<Resposta>('/api/agente-ia/reativacao', token).then(r => {
     setDados(r);
-    setCfg(r.config ?? { ...PADRAO, reativarMensagens: r.mensagensPadrao });
+    setCfg(r.config ?? { ...PADRAO, reativarMensagens: r.mensagensPadrao, reativarMsgCorretor: r.msgCorretorPadrao ?? '' });
   }).catch(e => toast((e as Error).message));
   useEffect(() => { carregar(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -168,7 +173,7 @@ export default function ReativacaoIa() {
               <Numero titulo="Foram pra roleta" valor={rel.roleta} sub={rel.conversando + ' conversando agora'} destaque />
               <Numero titulo="Visita / crédito / venda" valor={rel.avancaram} sub="dos que foram pra roleta" />
               <Numero titulo="Sem interesse" valor={rel.semInteresse} />
-              <Numero titulo="Não responderam" valor={rel.semResposta} />
+              <Numero titulo="Não responderam" valor={rel.semResposta} sub={rel.pararam ? rel.pararam + ' pararam no meio da conversa' : undefined} />
               <Numero titulo="Pediram pra parar" valor={rel.descadastrou} sub={rel.semWhatsapp ? rel.semWhatsapp + ' números sem WhatsApp' : undefined} />
             </div>
             {rel.ultimos.length > 0 && (
@@ -251,14 +256,48 @@ export default function ReativacaoIa() {
               <label style={lbl}>Parado há (dias)</label>
               <input type="number" style={inp} min={1} max={365} value={cfg.reativarDiasParado} onChange={e => set('reativarDiasParado', Number(e.target.value))} />
             </div>
-            <div>
-              <label style={lbl}>Esperar resposta (h)</label>
-              <input type="number" style={inp} min={6} max={168} value={cfg.reativarHorasResposta} onChange={e => set('reativarHorasResposta', Number(e.target.value))} />
-            </div>
+
           </div>
           <p style={ajuda}>
             Comece com <b>30 por dia</b>. Depois de 1 ou 2 semanas sem bloqueio dá pra subir aos poucos. Só entram rebatidas sem nenhuma conversa
             nem movimentação nos últimos dias escolhidos, fora de Descadastrar e de "Já comprou". A ordem mistura antigos, médios e recentes.
+          </p>
+        </div>
+
+        <div style={card}>
+          <p style={{ ...lbl, fontSize: 12 }}>Quando o cliente para de responder</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+            <div>
+              <label style={lbl}>1º lembrete depois de (h)</label>
+              <input type="number" style={inp} min={1} max={72} value={cfg.reativarLembrete1Horas} onChange={e => set('reativarLembrete1Horas', Number(e.target.value))} />
+            </div>
+            <div>
+              <label style={lbl}>2º lembrete depois de (h)</label>
+              <input type="number" style={inp} min={1} max={120} value={cfg.reativarLembrete2Horas} onChange={e => set('reativarLembrete2Horas', Number(e.target.value))} />
+            </div>
+            <div>
+              <label style={lbl}>Desiste depois de (h)</label>
+              <input type="number" style={inp} min={6} max={168} value={cfg.reativarHorasResposta} onChange={e => set('reativarHorasResposta', Number(e.target.value))} />
+            </div>
+            <div>
+              <label style={lbl}>Quem nunca respondeu</label>
+              <select style={inp} value={cfg.reativarLembretesSemResposta} onChange={e => set('reativarLembretesSemResposta', Number(e.target.value))}>
+                <option value={0}>Nenhum lembrete</option><option value={1}>1 lembrete</option><option value={2}>2 lembretes</option>
+              </select>
+            </div>
+            <div>
+              <label style={lbl}>Quem parou no meio</label>
+              <select style={inp} value={cfg.reativarLembretesConversa} onChange={e => set('reativarLembretesConversa', Number(e.target.value))}>
+                <option value={0}>Nenhum lembrete</option><option value={1}>1 lembrete</option><option value={2}>2 lembretes</option>
+              </select>
+            </div>
+          </div>
+          <p style={ajuda}>
+            Os tempos contam da última mensagem. Exemplo com o padrão: o cliente ficou em silêncio → <b>4 h</b> depois a IA manda o 1º lembrete →
+            mais <b>24 h</b> sem resposta, o 2º → mais <b>48 h</b> sem resposta, ele volta pro bolsão. A IA escreve cada lembrete olhando a conversa
+            (retoma a pergunta que ficou sem resposta, sem repetir mensagem). Lembrete só sai no horário em que a reativação manda; se vencer à noite,
+            sai na manhã seguinte. Se o cliente responder, a conversa continua normal e a contagem recomeça.
+            Pra quem <b>nunca respondeu</b> o padrão é 1 lembrete: insistir com quem nunca falou é o que mais arrisca bloquear o chip.
           </p>
         </div>
 
@@ -331,6 +370,26 @@ export default function ReativacaoIa() {
           <p style={ajuda}>
             Logo depois da primeira mensagem a IA manda as fotos e a ficha (preço, quartos, endereço) desse imóvel do catálogo, e fala dele na conversa se combinar com o cliente.
             Com 0 fotos, ela só conversa sobre ele. Cadastre e troque as fotos em <b>Imóveis</b>.
+          </p>
+        </div>
+
+        <div style={card}>
+          <p style={{ ...lbl, fontSize: 12 }}>Quando o lead vai pro corretor</p>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
+            <input type="checkbox" checked={cfg.reativarMsgCorretorAtiva} onChange={e => set('reativarMsgCorretorAtiva', e.target.checked)} />
+            Mandar uma apresentação pelo WhatsApp do corretor
+          </label>
+          {cfg.reativarMsgCorretorAtiva && (
+            <>
+              <textarea style={{ ...inp, minHeight: 80, resize: 'vertical' }} value={cfg.reativarMsgCorretor} onChange={e => set('reativarMsgCorretor', e.target.value)} />
+              <button type="button" style={{ ...btnLeve, marginTop: 8 }} onClick={() => set('reativarMsgCorretor', dados.msgCorretorPadrao ?? '')}>Voltar ao texto do sistema</button>
+            </>
+          )}
+          <p style={ajuda}>
+            Quando a IA qualifica o cliente, o card vai pra coluna <b>IA REBATIDA</b> do Kanban (com o resumo da IA no topo) e cai pro corretor da vez
+            na roleta. Na mesma hora sai essa mensagem <b>do número do corretor</b>: a conversa já aparece no WhatsApp dele, e o cliente sabe quem vai
+            atender. Nesse caso o follow-up de "lead novo" não dispara (seria uma 2ª mensagem fora de contexto). Use <b>{'{nome}'}</b>, <b>{'{corretor}'}</b>,
+            <b>{' {agente}'}</b>, <b>{'{imobiliaria}'}</b> e variações <b>{'{Oi|Olá}'}</b>. Se o WhatsApp do corretor estiver desconectado, ele recebe um aviso pra chamar o cliente.
           </p>
         </div>
 

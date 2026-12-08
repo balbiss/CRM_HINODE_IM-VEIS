@@ -221,6 +221,7 @@ export const leads = pgTable('leads', {
   iaDados: jsonb('ia_dados').$type<Record<string, string>>().notNull().default({}),
   iaResumo: text('ia_resumo'),
   iaTurnos: integer('ia_turnos').notNull().default(0),
+  iaLembretes: integer('ia_lembretes').notNull().default(0), // lembretes da reativação desde a última msg do cliente
   iaMsgsCliente: integer('ia_msgs_cliente').notNull().default(0),
   iaUltimaAtividadeEm: timestamp('ia_ultima_atividade_em', { withTimezone: true }),
   // Mensagem do cliente ainda sem resposta da IA (garante o turno mesmo se o servidor reiniciar).
@@ -554,6 +555,14 @@ export const agentesIa = pgTable('agentes_ia', {
   // 'arte' (imagem própria do dono — promoção, campanha — com o texto de legenda).
   reativarAberturaModo: text('reativar_abertura_modo').notNull().default('texto'),
   reativarImagemUrl: text('reativar_imagem_url'),
+  // lembretes quando o cliente para de responder (horas contadas da última mensagem)
+  reativarLembrete1Horas: integer('reativar_lembrete1_horas').notNull().default(4),
+  reativarLembrete2Horas: integer('reativar_lembrete2_horas').notNull().default(24),
+  reativarLembretesSemResposta: integer('reativar_lembretes_sem_resposta').notNull().default(1),
+  reativarLembretesConversa: integer('reativar_lembretes_conversa').notNull().default(2),
+  // apresentação que sai do WhatsApp do corretor quando o lead qualificado cai pra ele (null = texto padrão)
+  reativarMsgCorretorAtiva: boolean('reativar_msg_corretor_ativa').notNull().default(true),
+  reativarMsgCorretor: text('reativar_msg_corretor'),
   atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
 });
 

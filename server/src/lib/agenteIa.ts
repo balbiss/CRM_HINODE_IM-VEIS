@@ -13,7 +13,7 @@ import { resolverChatId } from './waha.js';
 import { enviarAoLead, enviarModelo, presencaNoNumero, soPorModelo } from './whatsappOficial.js';
 import { imoveisParaIa, type ImovelSugerido } from './catalogoIa.js';
 import { decifrar } from './crypto.js';
-import { encerrarReativacao, reativando, contextoReativacao, PEDIU_SAIR } from './reativacao.js';
+import { encerrarReativacao, reativando, contextoReativacao, PEDIU_SAIR, podeMandarLembrete, instrucaoLembrete, colunaIaRebatida } from './reativacao.js';
 
 /* Agente de IA (SDR).
  * Regra de ouro: enquanto a IA atende, o lead fica SEM corretor; quando ela termina, o CRM chama
@@ -142,6 +142,7 @@ export async function mensagemDoCliente(io: SocketServer, leadId: string) {
   const [row] = await db.update(leads).set({
     iaMsgsCliente: sql`${leads.iaMsgsCliente} + 1`,
     iaUltimaAtividadeEm: new Date(),
+    iaLembretes: 0, // respondeu: se sumir de novo, os lembretes recomeçam
     iaAguardandoDesde: sql`coalesce(${leads.iaAguardandoDesde}, now())`,
     reativacaoStatus: sql`case when ${leads.reativacaoStatus} = 'aguardando' then 'respondeu' else ${leads.reativacaoStatus} end`,
   }).where(eq(leads.id, leadId)).returning({ imobiliariaId: leads.imobiliariaId });
@@ -296,9 +297,11 @@ export async function passarParaRoleta(io: SocketServer, leadId: string, motivo:
   const finalidade = lead.finalidade ?? detectarFinalidade(dados.finalidade);
 
   const veioDaReativacao = reativando(lead);
+  const colIa = veioDaReativacao ? await colunaIaRebatida(lead.imobiliariaId) : null;
   const [row] = await db.update(leads).set({
     iaStatus: 'transferido', iaResumo: resumo, finalidade, iaAguardandoDesde: null,
     ...(veioDaReativacao ? { reativacaoStatus: 'roleta' } : {}),
+    ...(colIa ? { colunaId: colIa, entrouNaColunaEm: new Date() } : {}),
   }).where(eq(leads.id, leadId)).returning();
   if (veioDaReativacao) await etiquetaReativado(io, row);
   registrarEvento(lead.imobiliariaId, leadId, 'ia',
@@ -510,7 +513,7 @@ async function mensagensDoCliente(leadId: string) {
   return r?.n ?? 0;
 }
 
-async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' | 'primeiro_contato', refeitas = 0) {
+async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' | 'primeiro_contato' | 'lembrete', refeitas = 0) {
   if (processando.has(leadId)) { repetir.add(leadId); return; }
   processando.add(leadId);
   const inicio = new Date();
@@ -522,6 +525,11 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     const conf = await configIa(lead.imobiliariaId);
     if (!conf) { await passarParaRoleta(io, leadId, 'ia_desligada'); return; }
     const { cfg } = conf;
+    // Lembrete da reativação: a IA escreve olhando a conversa; o CRM decide quando e quantos.
+    const lembrete = evento === 'lembrete'
+      ? { n: lead.iaLembretes + 1, total: lead.iaMsgsCliente === 0 ? cfg.reativarLembretesSemResposta : cfg.reativarLembretesConversa }
+      : null;
+    if (lembrete && (!reativando(lead) || lembrete.n > lembrete.total || lead.iaAguardandoDesde)) return;
     const perguntas = perguntasDoLead(cfg, lead);
 
     // Lead de formulário num número em que SÓ a API oficial está no ar (WAHA caiu) e o cliente nunca
@@ -596,13 +604,15 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
         lead.imovelInteresseId ?? (reativando(lead) ? cfg.reativarImovelId : null), cfg.informarPreco)
       : [];
     const payload = {
-      evento,
+      // pro n8n o lembrete é um turno normal; o que muda é a instrução abaixo
+      evento: evento === 'lembrete' ? 'mensagem' : evento,
+      ...(lembrete ? { lembrete } : {}),
       imobiliariaId: lead.imobiliariaId,
       leadId,
       imobiliariaNome: conf.nomeImob,
       agente: {
         nome: cfg.nomeAgente, tom: cfg.tom, apresentacao: cfg.apresentacao,
-        instrucoesExtras: reativando(lead) ? [cfg.instrucoesExtras, await contextoReativacao(cfg)].filter(Boolean).join('\n\n') : cfg.instrucoesExtras,
+        instrucoesExtras: reativando(lead) ? [cfg.instrucoesExtras, await contextoReativacao(cfg), lembrete ? instrucaoLembrete(lembrete.n, lembrete.total, lead.iaMsgsCliente === 0) : ""].filter(Boolean).join('\n\n') : cfg.instrucoesExtras,
         mensagemPassagem: cfg.mensagemPassagem, modelo: cfg.modelo,
         despedidaExplica: cfg.despedidaModo !== 'fixa',
         consultaImoveis: cfg.consultarImoveis, informarPreco: cfg.informarPreco,
@@ -691,6 +701,8 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     // sinalizou que terminou, ou depois de no máximo 2 respostas a mais (fotos, uma desejável...).
     else if (faltando.length === 0 && (clienteEncerrou || turnosDesdeCompleto >= 2)) decisao = 'passar:completo';
     else if (turnos >= cfg.maxMensagens) decisao = 'passar:limite';
+    // lembrete só cutuca o cliente: nunca encerra, passa pra roleta ou descarta por conta própria
+    if (lembrete) decisao = 'lembrete:' + lembrete.n;
     // Encerramento forçado pelo CRM com a IA ainda fazendo pergunta: troca a pergunta pela mensagem
     // de passagem (senão o cliente responde e ninguém da IA lê mais).
     const encerramentoForcado = decisao === 'passar:completo' && !r.encerrar && /\?/.test(r.resposta || '');
@@ -782,7 +794,8 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     if (alvo) await presencaNoNumero(alvo.sessao, leadId, alvo.chatId, 'offline');
 
     await db.update(leads).set({
-      iaDados: dados, iaTurnos: turnos, iaUltimaAtividadeEm: new Date(),
+      iaDados: dados, iaTurnos: lembrete ? lead.iaTurnos : turnos, iaUltimaAtividadeEm: new Date(),
+      ...(lembrete ? { iaLembretes: lembrete.n } : {}),
       // só limpa o "aguardando" se não chegou mensagem nova do cliente enquanto a IA pensava
       iaAguardandoDesde: sql`case when ${leads.iaAguardandoDesde} <= ${inicio.toISOString()}::timestamptz then null else ${leads.iaAguardandoDesde} end`,
     }).where(eq(leads.id, leadId));
@@ -794,6 +807,8 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     else if (imInteresse) camposLog['imóvel de interesse'] = imInteresse.titulo;
     await registrarTurno(lead, { entrada, resposta: resposta || null, campos: camposLog, decisao, erro: erroEnvio, tokens: r.tokens || 0, chaveSaas: !openaiKey });
 
+    if (lembrete) registrarEvento(lead.imobiliariaId, leadId, 'ia', 'Agente de IA mandou o lembrete ' + lembrete.n + ' de ' + lembrete.total
+      + (lead.iaMsgsCliente === 0 ? ' (o cliente ainda não respondeu)' : ' (o cliente parou de responder no meio da conversa)'), 'Agente de IA');
     const [atual] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
     if (atual) io.to('imobiliaria:' + atual.imobiliariaId).emit('lead:updated', atual);
     if (decisao.startsWith('passar:')) await passarParaRoleta(io, leadId, decisao.slice(7));
@@ -823,9 +838,19 @@ export async function varrerIa(io: SocketServer) {
 
     const ultima = lead.iaUltimaAtividadeEm?.getTime() ?? lead.criadoEm.getTime();
     const min = (agora - ultima) / 60000;
-    // Reativação esperando a 1ª resposta: tem o prazo próprio (horas), e não o "sem resposta" do formulário.
-    if (lead.reativacaoStatus === 'aguardando' && lead.iaMsgsCliente === 0) {
-      if (min > conf.cfg.reativarHorasResposta * 60) await encerrarReativacao(io, lead.id, 'sem_resposta');
+    // Reativação com o cliente em silêncio (nunca respondeu ou sumiu no meio): até 2 lembretes escritos
+    // pela IA (tempos e quantidade configuráveis), e só depois volta pro bolsão. Tem regra própria:
+    // não usa o "sem resposta"/"abandono" (em minutos) do atendimento normal, que mandaria pra roleta.
+    if (reativando(lead) && !lead.iaAguardandoDesde) {
+      const c = conf.cfg;
+      const nunca = lead.iaMsgsCliente === 0;
+      const max = Math.max(0, Math.min(2, nunca ? c.reativarLembretesSemResposta : c.reativarLembretesConversa));
+      const espera = lead.iaLembretes === 0 ? c.reativarLembrete1Horas : c.reativarLembrete2Horas;
+      if (lead.iaLembretes < max) {
+        if (min > espera * 60 && await podeMandarLembrete(lead.imobiliariaId)) void rodarTurno(io, lead.id, 'lembrete');
+      } else if (min > c.reativarHorasResposta * 60) {
+        await encerrarReativacao(io, lead.id, nunca ? 'sem_resposta' : 'parou_de_responder');
+      }
       continue;
     }
     if (lead.iaAguardandoDesde && agora - lead.iaAguardandoDesde.getTime() > 60000) {

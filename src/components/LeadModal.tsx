@@ -135,14 +135,15 @@ export function LeadModal() {
         <div ref={chatScrollRef} className={leadTab === 'chat' ? 'chat-fundo' : undefined} style={{ flex: 1, overflowY: 'auto', padding: 24 }}>
           {leadTab === 'detalhes' && (
             <>
-              <CriativoDoLead leadId={L.id} campanha={L.campanha} />
-              <LeadDetalhesOka lead={L} />
+              {/* resumo da IA no topo: é a 1ª coisa que o corretor precisa ler (Oka 08/12) */}
               {L.iaResumo && (
-                <div style={{ marginTop: 16, padding: '12px 14px', border: '1px solid #0F5E57', borderRadius: 10, background: 'var(--card)' }}>
+                <div style={{ marginBottom: 14, padding: '12px 14px', border: '1px solid #0F5E57', borderRadius: 10, background: 'var(--card)' }}>
                   <p style={{ margin: '0 0 6px', fontSize: 11, letterSpacing: '.1em', textTransform: 'uppercase', color: '#0F5E57', fontWeight: 700 }}>Qualificação feita pelo Agente de IA</p>
                   {L.iaResumo.split('\n').map(linha => <p key={linha} style={{ margin: '2px 0', fontSize: 13.5 }}>{linha}</p>)}
                 </div>
               )}
+              <CriativoDoLead leadId={L.id} campanha={L.campanha} />
+              <LeadDetalhesOka lead={L} />
               {(() => {
                 const imv = L.imovelInteresseId ? imoveis.find(i => i.id === L.imovelInteresseId) : null;
                 if (!L.imovel && !imv) return null;

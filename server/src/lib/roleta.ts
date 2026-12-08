@@ -229,7 +229,12 @@ export async function distribuirLead(io: SocketServer, imobiliariaId: string, le
     url: '/kanban',
     tag: 'lead-' + lead.id,
   }).catch(() => {});
-  void dispararGatilhoLeadNovo(io, imobiliariaId, leadId, escolhido.corretorId);
+  // Lead que a IA reativou: a 1ª mensagem do corretor é a apresentação (com contexto), não o follow-up de lead novo
+  if (lead.reativacaoStatus === 'roleta') {
+    void import('./reativacao.js').then(m => m.apresentarCorretor(io, imobiliariaId, leadId, escolhido.corretorId))
+      .then(ok => { if (!ok) void dispararGatilhoLeadNovo(io, imobiliariaId, leadId, escolhido.corretorId); })
+      .catch(e => console.error('apresentação corretor:', (e as Error).message));
+  } else void dispararGatilhoLeadNovo(io, imobiliariaId, leadId, escolhido.corretorId);
   void notificarCorretorPorWhatsapp(imobiliariaId, leadId, escolhido.corretorId, roleta.id, {
     nome: lead.nome, telefone: lead.telefone, email: lead.email, campanha: lead.campanha, canal: lead.canal,
     sessaoWhatsappId: lead.sessaoWhatsappId,

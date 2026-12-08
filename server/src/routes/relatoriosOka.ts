@@ -18,7 +18,7 @@ const ETAPAS: [string, string][] = [
 /** Ordem e grupos do funil (Oka 20/11). Coluna fora daqui (Venda, Descarte, colunas criadas à mão)
  *  aparece no fim, em "Outras". */
 const GRUPOS: [string, string[]][] = [
-  ['Entrada', ['novo', 'rebatida']],
+  ['Entrada', ['novo', 'ia_rebatida', 'rebatida']],
   ['Atendimento', ['atend', 'conversando']],
   ['Comercial', ['visita', 'visitou']],
   ['Crédito Caixa', ['cobrar_doc', 'pendente', 'credito', 'aprovado', 'fid']],
