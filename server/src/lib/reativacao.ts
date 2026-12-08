@@ -218,18 +218,42 @@ async function reativarUm(io: SocketServer, imobiliariaId: string) {
   const texto = montarAbertura(modelos[rand(0, modelos.length - 1)], lead, cfg.nomeAgente, conf.nomeImob);
   const chatId = rc?.chatId ?? undefined;
   try {
-    // jeito humano: "digitando…" proporcional ao texto, um balão de cada vez
-    const baloes = baloesDe(texto);
-    for (let i = 0; i < baloes.length; i++) {
+    // 1ª mensagem com imagem: a foto vai com o texto na legenda, num balão só,
+    // pra o lead já ver de cara qual é o imóvel/promoção.
+    const destaque = await imovelDestaque(lead, cfg);
+    let capa: string | null = null;
+    if (cfg.reativarAberturaModo === 'arte' && cfg.reativarImagemUrl) capa = cfg.reativarImagemUrl;
+    else if (cfg.reativarAberturaModo === 'foto_destaque' && destaque?.imagens.length) capa = destaque.imagens[0];
+    let foiComFoto = false;
+    if (capa) {
       if (cfg.simularDigitacao) {
         await presencaNoNumero(sessao, lead.id, chatId ?? null, 'digitando');
-        await dormir(tempoDigitacao(baloes[i]));
+        await dormir(Math.min(tempoDigitacao(texto), 9000));
         await presencaNoNumero(sessao, lead.id, chatId ?? null, 'parar');
       }
-      await enviarPelaIa(io, lead, baloes[i], chatId);
-      if (i < baloes.length - 1) await dormir(rand(900, 1800));
+      try {
+        await enviarFotoPelaIa(io, lead, capa, texto, chatId);
+        foiComFoto = true;
+      } catch (e) {
+        if ((e as Error).message === 'NUMERO_INEXISTENTE') throw e;
+        console.error('reativação capa (vai só texto):', (e as Error).message);
+      }
     }
-    await enviarDestaque(io, lead, cfg, chatId);
+    if (!foiComFoto) {
+      // jeito humano: "digitando…" proporcional ao texto, um balão de cada vez
+      const baloes = baloesDe(texto);
+      for (let i = 0; i < baloes.length; i++) {
+        if (cfg.simularDigitacao) {
+          await presencaNoNumero(sessao, lead.id, chatId ?? null, 'digitando');
+          await dormir(tempoDigitacao(baloes[i]));
+          await presencaNoNumero(sessao, lead.id, chatId ?? null, 'parar');
+        }
+        await enviarPelaIa(io, lead, baloes[i], chatId);
+        if (i < baloes.length - 1) await dormir(rand(900, 1800));
+      }
+    }
+    // se a capa já foi a 1ª foto do destaque, não repete ela
+    await enviarDestaque(io, lead, cfg, destaque, chatId, foiComFoto && cfg.reativarAberturaModo === 'foto_destaque' ? 1 : 0);
     if (cfg.simularDigitacao) await presencaNoNumero(sessao, lead.id, chatId ?? null, 'offline');
   } catch (e) {
     const msg = (e as Error).message;
@@ -239,18 +263,23 @@ async function reativarUm(io: SocketServer, imobiliariaId: string) {
   }
 }
 
-/** Empreendimento em destaque: algumas fotos + a ficha, logo depois da mensagem de abertura. */
-async function enviarDestaque(io: SocketServer, lead: Lead, cfg: Config, chatId?: string) {
-  if (!cfg.reativarImovelId || cfg.reativarFotosAbertura <= 0) return;
-  const im = (await imoveisParaIa(lead.imobiliariaId, {}, cfg.reativarImovelId, cfg.informarPreco)).find(s => s.id === cfg.reativarImovelId);
-  if (!im || !im.imagens.length) return;
+async function imovelDestaque(lead: Lead, cfg: Config) {
+  if (!cfg.reativarImovelId) return null;
+  return (await imoveisParaIa(lead.imobiliariaId, {}, cfg.reativarImovelId, cfg.informarPreco)).find(s => s.id === cfg.reativarImovelId) ?? null;
+}
+
+/** Empreendimento em destaque: algumas fotos + a ficha, logo depois da mensagem de abertura.
+ *  `pular` = fotos que já foram (a capa da 1ª mensagem), pra não mandar repetida. */
+async function enviarDestaque(io: SocketServer, lead: Lead, cfg: Config, im: Awaited<ReturnType<typeof imovelDestaque>>, chatId?: string, pular = 0) {
+  if (!im) return;
+  const fotos = cfg.reativarFotosAbertura > 0 ? im.imagens.slice(pular, Math.max(cfg.reativarFotosAbertura, pular)) : [];
+  if (!fotos.length && !pular && cfg.reativarFotosAbertura <= 0) return;
   await dormir(rand(2500, 4500));
-  const fotos = im.imagens.slice(0, cfg.reativarFotosAbertura);
   for (let i = 0; i < fotos.length; i++) {
     if (i) await dormir(rand(800, 1400));
-    await enviarFotoPelaIa(io, lead, fotos[i], '📷 ' + (i + 1) + '/' + fotos.length, chatId).catch(e => console.error('reativação foto:', (e as Error).message));
+    await enviarFotoPelaIa(io, lead, fotos[i], '📷 ' + (i + 1 + pular) + '/' + (fotos.length + pular), chatId).catch(e => console.error('reativação foto:', (e as Error).message));
   }
-  await dormir(1500);
+  if (fotos.length) await dormir(1500);
   await enviarPelaIa(io, lead, fichaImovel(im), chatId).catch(e => console.error('reativação ficha:', (e as Error).message));
 }
 

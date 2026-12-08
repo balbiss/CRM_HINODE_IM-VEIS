@@ -239,17 +239,21 @@ async function avisarSituacao(io: SocketServer, leadId: string, corretorId: stri
   const [lead] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
   if (!lead) return;
   let texto: string;
+  // modo "WhatsApp de cada corretor": o corretor chama do número DELE, não por este
+  const [im] = await db.select({ modo: imobiliarias.modoWhatsapp }).from(imobiliarias).where(eq(imobiliarias.id, lead.imobiliariaId)).limit(1);
+  const peloDele = im?.modo === 'corretor';
+  const ondeFala = peloDele ? 'te chama no WhatsApp' : 'fala com você por aqui';
   if (corretorId) {
     const [c] = await db.select({ nome: perfis.nome }).from(perfis).where(eq(perfis.id, corretorId)).limit(1);
     const primeiro = (c?.nome || '').trim().split(/\s+/)[0];
     texto = primeiro
-      ? 'Quem vai continuar seu atendimento é ' + primeiro + ', já já fala com você por aqui 😊'
-      : 'Um dos nossos corretores já vai falar com você por aqui 😊';
+      ? 'Quem vai continuar seu atendimento é ' + primeiro + (peloDele ? ', que já já te chama no WhatsApp 😊' : ', já já fala com você por aqui 😊')
+      : (peloDele ? 'Um dos nossos corretores já vai te chamar no WhatsApp 😊' : 'Um dos nossos corretores já vai falar com você por aqui 😊');
   } else {
     const [imob] = await db.select({ h: imobiliarias.horarioAtendimento }).from(imobiliarias).where(eq(imobiliarias.id, lead.imobiliariaId)).limit(1);
     texto = isBusinessHoursOpen(imob?.h)
-      ? 'Nossos corretores estão em atendimento agora, mas assim que um ficar livre ele fala com você por aqui 😊'
-      : 'Nosso atendimento é ' + horarioParaCliente(imob?.h) + '. Assim que abrirmos, um corretor fala com você por aqui 😊';
+      ? 'Nossos corretores estão em atendimento agora, mas assim que um ficar livre ele ' + ondeFala + ' 😊'
+      : 'Nosso atendimento é ' + horarioParaCliente(imob?.h) + '. Assim que abrirmos, um corretor ' + ondeFala + ' 😊';
   }
   await dormir(1500);
   await enviarPelaIa(io, lead, texto).catch(e => console.error('agente IA situação:', (e as Error).message));
@@ -266,9 +270,9 @@ export async function clienteAguardandoCorretor(io: SocketServer, lead: Lead, te
   const ult = ultimaEspera.get(lead.id) || 0;
   if (Date.now() - ult < 60 * 60000) return;
   ultimaEspera.set(lead.id, Date.now());
-  const [imob] = await db.select({ h: imobiliarias.horarioAtendimento }).from(imobiliarias).where(eq(imobiliarias.id, lead.imobiliariaId)).limit(1);
+  const [imob] = await db.select({ h: imobiliarias.horarioAtendimento, modo: imobiliarias.modoWhatsapp }).from(imobiliarias).where(eq(imobiliarias.id, lead.imobiliariaId)).limit(1);
   const resposta = isBusinessHoursOpen(imob?.h)
-    ? 'Recebi sua mensagem! Assim que um corretor ficar livre ele fala com você por aqui 😊'
+    ? 'Recebi sua mensagem! Assim que um corretor ficar livre ele ' + (imob?.modo === 'corretor' ? 'te chama no WhatsApp' : 'fala com você por aqui') + ' 😊'
     : 'Recebi sua mensagem! Nosso atendimento é ' + horarioParaCliente(imob?.h) + ', assim que abrirmos um corretor fala com você 😊';
   await dormir(3000);
   await enviarPelaIa(io, lead, resposta).catch(() => {});

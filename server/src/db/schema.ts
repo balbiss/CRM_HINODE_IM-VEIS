@@ -550,6 +550,10 @@ export const agentesIa = pgTable('agentes_ia', {
   // Empreendimento em destaque: fotos + ficha logo depois da 1ª mensagem, e a IA fala dele na conversa.
   reativarImovelId: uuid('reativar_imovel_id').references((): AnyPgColumn => imoveis.id, { onDelete: 'set null' }),
   reativarFotosAbertura: integer('reativar_fotos_abertura').notNull().default(3),
+  // Como sai a 1ª mensagem: 'texto' (balões) | 'foto_destaque' (1ª foto do destaque com o texto de legenda) |
+  // 'arte' (imagem própria do dono — promoção, campanha — com o texto de legenda).
+  reativarAberturaModo: text('reativar_abertura_modo').notNull().default('texto'),
+  reativarImagemUrl: text('reativar_imagem_url'),
   atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
 });
 

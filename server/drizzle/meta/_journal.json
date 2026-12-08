@@ -456,6 +456,13 @@
       "when": 1796406136520,
       "tag": "0064_reativacao_ia",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1796406196520,
+      "tag": "0065_reativacao_imagem",
+      "breakpoints": true
     }
   ]
 }

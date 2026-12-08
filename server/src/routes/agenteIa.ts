@@ -185,6 +185,8 @@ export function agenteIaRouter(io: SocketServer) {
     reativarPerguntas: z.array(perguntaSchema).max(12),
     reativarImovelId: z.string().uuid().nullable(),
     reativarFotosAbertura: z.number().int().min(0).max(8),
+    reativarAberturaModo: z.enum(['texto', 'foto_destaque', 'arte']).default('texto'),
+    reativarImagemUrl: z.string().url().max(1000).nullable().default(null),
   });
 
   router.get('/reativacao', async (req, res) => {
@@ -201,6 +203,7 @@ export function agenteIaRouter(io: SocketServer) {
         reativarMensagens: cfg.reativarMensagens?.length ? cfg.reativarMensagens : MENSAGENS_PADRAO,
         reativarPrompt: cfg.reativarPrompt, reativarPerguntas: cfg.reativarPerguntas ?? [],
         reativarImovelId: cfg.reativarImovelId, reativarFotosAbertura: cfg.reativarFotosAbertura,
+        reativarAberturaModo: cfg.reativarAberturaModo, reativarImagemUrl: cfg.reativarImagemUrl,
       } : null,
       mensagensPadrao: MENSAGENS_PADRAO,
       numeros,
@@ -213,8 +216,10 @@ export function agenteIaRouter(io: SocketServer) {
     const parsed = reativacaoSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos' });
     const d = parsed.data;
-    const [cfg] = await db.select({ ativo: agentesIa.ativo }).from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
-    if (!cfg) return res.status(400).json({ error: 'Configure e salve o Agente de IA primeiro.' });
+    let [cfg] = await db.select({ ativo: agentesIa.ativo }).from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
+    // Agente ainda nunca configurado: cria a linha dele desligado (dá pra montar a reativação e conectar o número antes)
+    if (!cfg) [cfg] = await db.insert(agentesIa).values({ imobiliariaId, ativo: false }).onConflictDoNothing().returning({ ativo: agentesIa.ativo });
+    if (!cfg) return res.status(400).json({ error: 'Tente de novo.' });
     if (d.reativarAtivo && !cfg.ativo) return res.status(400).json({ error: 'Ligue o Agente de IA antes de ligar a reativação.' });
     if (d.reativarAtivo && !d.reativarSessaoId) return res.status(400).json({ error: 'Escolha o número de WhatsApp da reativação.' });
     if (d.reativarSessaoId) {
@@ -234,6 +239,8 @@ export function agenteIaRouter(io: SocketServer) {
       return { chave, rotulo: p.rotulo.trim(), pergunta: p.pergunta.trim(), obrigatoria: p.obrigatoria, ...(p.opcoes?.length ? { opcoes: p.opcoes } : {}) };
     });
     const mensagens = d.reativarMensagens.map(m => m.trim()).filter(Boolean);
+    if (d.reativarAberturaModo === 'arte' && !d.reativarImagemUrl) return res.status(400).json({ error: 'Envie a imagem da primeira mensagem.' });
+    if (d.reativarAberturaModo === 'foto_destaque' && !d.reativarImovelId) return res.status(400).json({ error: 'Escolha o empreendimento em destaque pra mandar a foto dele.' });
     await db.update(agentesIa).set({
       ...d, reativarPerguntas: perguntasOk, reativarPrompt: d.reativarPrompt.trim(),
       // igual às do sistema = guarda vazio (assim melhorias futuras no texto padrão chegam sozinhas)

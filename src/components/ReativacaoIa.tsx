@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { apiFetch } from '../lib/api';
+import { IconeWhatsapp } from './IconesMarca';
+import { QrWhatsappModal } from '../pages/Integracoes';
+import { FileUpload } from './FileUpload';
 
 /* Aba "Reativar Rebatidas" do Agente de IA: a IA chama sozinha, devagar e por um número separado,
  * os leads parados no bolsão. Backend: lib/reativacao.ts + /api/agente-ia/reativacao. */
@@ -11,6 +14,7 @@ type Config = {
   reativarAtivo: boolean; reativarLimiteDia: number; reativarSessaoId: string | null; reativarDiasParado: number;
   reativarHorasResposta: number; reativarMensagens: string[]; reativarPrompt: string; reativarPerguntas: Pergunta[];
   reativarImovelId: string | null; reativarFotosAbertura: number;
+  reativarAberturaModo: 'texto' | 'foto_destaque' | 'arte'; reativarImagemUrl: string | null;
 };
 type Numero = { id: string; rotulo: string | null; numero: string | null; status: string };
 type Imovel = { id: string; titulo: string; fotos: number; capa: string | null };
@@ -42,6 +46,7 @@ const dataBr = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-
 const PADRAO: Config = {
   reativarAtivo: false, reativarLimiteDia: 30, reativarSessaoId: null, reativarDiasParado: 30, reativarHorasResposta: 48,
   reativarMensagens: [], reativarPrompt: '', reativarPerguntas: [], reativarImovelId: null, reativarFotosAbertura: 3,
+  reativarAberturaModo: 'texto', reativarImagemUrl: null,
 };
 
 function Numero({ titulo, valor, sub, destaque }: { titulo: string; valor: number | string; sub?: string; destaque?: boolean }) {
@@ -63,6 +68,10 @@ export default function ReativacaoIa() {
   const [rel, setRel] = useState<Relatorio | null>(null);
   const [dias, setDias] = useState(30);
   const [salvando, setSalvando] = useState(false);
+  const [conectando, setConectando] = useState(false);
+  const [qrPara, setQrPara] = useState<string | null>(null);
+  const conectarWhatsapp = useAppStore(s => s.conectarWhatsapp);
+  const desconectarWhatsapp = useAppStore(s => s.desconectarWhatsapp);
 
   const carregar = () => apiFetch<Resposta>('/api/agente-ia/reativacao', token).then(r => {
     setDados(r);
@@ -80,6 +89,35 @@ export default function ReativacaoIa() {
   const set = <K extends keyof Config>(k: K, v: Config[K]) => setCfg(c => (c ? { ...c, [k]: v } : c));
   const numeroSel = dados.numeros.find(n => n.id === cfg.reativarSessaoId);
   const imovelSel = dados.imoveis.find(i => i.id === cfg.reativarImovelId);
+  const outrosCentrais = dados.numeros.filter(n => n.id !== cfg.reativarSessaoId && n.status === 'conectada');
+
+  /** Grava só o número (o resto da tela continua como o dono deixou, sem salvar). */
+  async function gravarNumero(sessaoId: string | null) {
+    if (!cfg) return;
+    const base = dados?.config ?? { ...cfg };
+    await apiFetch('/api/agente-ia/reativacao', token, {
+      method: 'PUT', body: JSON.stringify({ ...base, reativarSessaoId: sessaoId, reativarAtivo: sessaoId ? base.reativarAtivo : false }),
+    });
+    set('reativarSessaoId', sessaoId);
+  }
+  async function conectarNumero() {
+    setConectando(true);
+    try {
+      // já tem número da reativação: só lê o QR de novo; senão cria o chip "Reativação" (número central reservado)
+      const id = numeroSel ? (await conectarWhatsapp('central', undefined, { id: numeroSel.id })) : await conectarWhatsapp('central', undefined, { rotulo: 'Reativação' });
+      if (!id) return;
+      if (!numeroSel) await gravarNumero(id);
+      setQrPara(id);
+    } catch (e) { toast((e as Error).message); } finally { setConectando(false); }
+  }
+  async function desconectarNumero() {
+    if (!numeroSel || !window.confirm('Desconectar o número da reativação? A reativação para até conectar de novo.')) return;
+    setConectando(true);
+    try { await desconectarWhatsapp(numeroSel.id); await carregar(); } finally { setConectando(false); }
+  }
+  async function vincular(id: string) {
+    try { await gravarNumero(id); await carregar(); toast('Número da reativação escolhido'); } catch (e) { toast((e as Error).message); }
+  }
   const setMsg = (i: number, v: string) => set('reativarMensagens', cfg.reativarMensagens.map((m, j) => (j === i ? v : m)));
   const setPerg = (i: number, p: Partial<Pergunta>) => set('reativarPerguntas', cfg.reativarPerguntas.map((x, j) => (j === i ? { ...x, ...p } : x)));
 
@@ -172,19 +210,37 @@ export default function ReativacaoIa() {
           </p>
 
           <label style={{ ...lbl, marginTop: 14 }}>Número do WhatsApp da reativação</label>
-          <select style={inp} value={cfg.reativarSessaoId ?? ''} onChange={e => set('reativarSessaoId', e.target.value || null)}>
-            <option value="">Escolha…</option>
-            {dados.numeros.map(n => (
-              <option key={n.id} value={n.id}>{(n.rotulo || 'Número central') + (n.numero ? ' · ' + n.numero : '') + (n.status === 'conectada' ? '' : ' (desconectado)')}</option>
-            ))}
-          </select>
-          <p style={ajuda}>
-            Use um <b>chip só pra isso</b> (conecte em Integrações → WhatsApp, com o nome "Reativação"). Se esse número for bloqueado, o número principal continua funcionando.
-            Esse número fica reservado: a roleta e a IA do dia a dia não usam ele.
-          </p>
-          {numeroSel && numeroSel.status !== 'conectada' && (
-            <p style={{ ...ajuda, color: 'var(--terra)', fontWeight: 600 }}>Esse número está desconectado: a reativação fica parada até reconectar.</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', border: '1px solid var(--line)', borderRadius: 10, background: 'var(--bg)' }}>
+            <IconeWhatsapp size={22} color={numeroSel?.status === 'conectada' ? '#25D366' : 'var(--muted)'} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+                {numeroSel ? (numeroSel.rotulo || 'Reativação') : 'Nenhum número conectado'}
+              </div>
+              <div style={{ fontSize: 12, color: numeroSel && numeroSel.status !== 'conectada' ? 'var(--terra)' : 'var(--muted)', marginTop: 2 }}>
+                {!numeroSel ? 'Conecte um chip só pra reativação lendo o QR code.'
+                  : numeroSel.status === 'conectada' ? (numeroSel.numero ? '+' + numeroSel.numero + ' · conectado' : 'conectado')
+                  : numeroSel.status === 'conectando' ? 'aguardando a leitura do QR code…' : 'desconectado: a reativação fica parada até reconectar'}
+              </div>
+            </div>
+            {numeroSel?.status === 'conectada' ? (
+              <button type="button" style={btnLeve} disabled={conectando} onClick={desconectarNumero}>Desconectar</button>
+            ) : (
+              <button type="button" disabled={conectando} onClick={conectarNumero}
+                style={{ ...btnLeve, background: 'var(--terra)', color: '#fff', border: 'none', opacity: conectando ? 0.6 : 1 }}>
+                {conectando ? 'Abrindo…' : numeroSel ? 'Reconectar' : 'Conectar número'}
+              </button>
+            )}
+          </div>
+          {outrosCentrais.length > 0 && (
+            <select style={{ ...inp, marginTop: 8 }} value="" onChange={e => e.target.value && vincular(e.target.value)}>
+              <option value="">Ou usar um número central já conectado…</option>
+              {outrosCentrais.map(n => <option key={n.id} value={n.id}>{(n.rotulo || 'Número central') + (n.numero ? ' · ' + n.numero : '')}</option>)}
+            </select>
           )}
+          <p style={ajuda}>
+            Use um <b>chip só pra isso</b>, separado dos WhatsApps dos corretores. Se ele for bloqueado, nenhum corretor é afetado.
+            Esse número só faz a reativação: quem se qualificar vai pela roleta e o corretor continua a conversa pelo WhatsApp dele.
+          </p>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12, marginTop: 14 }}>
             <div>
@@ -225,6 +281,36 @@ export default function ReativacaoIa() {
             )}
             <button type="button" style={btnLeve} onClick={() => set('reativarMensagens', [...dados.mensagensPadrao])}>Voltar às do sistema</button>
           </div>
+
+          <label style={{ ...lbl, marginTop: 16 }}>Como sai a 1ª mensagem</label>
+          <select style={inp} value={cfg.reativarAberturaModo} onChange={e => set('reativarAberturaModo', e.target.value as Config['reativarAberturaModo'])}>
+            <option value="texto">Só o texto</option>
+            <option value="foto_destaque">Foto do empreendimento em destaque + texto</option>
+            <option value="arte">Imagem própria (arte, promoção) + texto</option>
+          </select>
+          {cfg.reativarAberturaModo === 'arte' && (
+            <div style={{ marginTop: 10 }}>
+              <FileUpload value={cfg.reativarImagemUrl} onChange={url => set('reativarImagemUrl', url)} accept="image/*" label="Enviar imagem" />
+            </div>
+          )}
+          {cfg.reativarAberturaModo === 'foto_destaque' && !imovelSel && (
+            <p style={{ ...ajuda, color: 'var(--terra)' }}>Escolha o empreendimento em destaque logo abaixo.</p>
+          )}
+          {(() => {
+            const capa = cfg.reativarAberturaModo === 'arte' ? cfg.reativarImagemUrl : cfg.reativarAberturaModo === 'foto_destaque' ? imovelSel?.capa ?? null : null;
+            if (!capa) return null;
+            const exemplo = (cfg.reativarMensagens.find(m => m.trim()) ?? dados.mensagensPadrao[0] ?? '').split('{nome}').join('Maria');
+            return (
+              <div style={{ marginTop: 12, maxWidth: 280, background: '#d9fdd3', borderRadius: 10, padding: 4, boxShadow: '0 1px 2px rgba(0,0,0,.15)' }}>
+                <img src={capa} alt="" style={{ width: '100%', maxHeight: 220, objectFit: 'cover', borderRadius: 8, display: 'block' }} />
+                <p style={{ margin: '6px 6px 4px', fontSize: 13, color: '#111', whiteSpace: 'pre-wrap' }}>{exemplo}</p>
+              </div>
+            );
+          })()}
+          <p style={ajuda}>
+            Com imagem, o texto vai como <b>legenda da foto</b>, num balão só: o cliente já vê de cara qual é o imóvel ou a promoção.
+            Se a imagem falhar por algum motivo, a IA manda só o texto.
+          </p>
         </div>
 
         <div style={card}>
@@ -293,6 +379,7 @@ export default function ReativacaoIa() {
           {salvando ? 'Salvando…' : 'Salvar'}
         </button>
       </div>
+      {qrPara && <QrWhatsappModal sessaoId={qrPara} onClose={() => { setQrPara(null); carregar(); }} />}
     </>
   );
 }

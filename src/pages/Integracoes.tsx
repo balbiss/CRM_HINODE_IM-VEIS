@@ -761,7 +761,7 @@ function ConexaoWhatsapp({ modo }: { modo: ModoWhatsapp }) {
   );
 }
 
-function QrWhatsappModal({ sessaoId, onClose }: { sessaoId: string; onClose: () => void }) {
+export function QrWhatsappModal({ sessaoId, onClose }: { sessaoId: string; onClose: () => void }) {
   const qrWhatsapp = useAppStore(s => s.qrWhatsapp);
   const [qr, setQr] = useState<string | null>(null);
   const [status, setStatus] = useState('conectando');
