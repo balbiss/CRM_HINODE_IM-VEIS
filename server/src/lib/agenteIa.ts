@@ -13,6 +13,7 @@ import { resolverChatId } from './waha.js';
 import { enviarAoLead, enviarModelo, presencaNoNumero, soPorModelo } from './whatsappOficial.js';
 import { imoveisParaIa, type ImovelSugerido } from './catalogoIa.js';
 import { decifrar } from './crypto.js';
+import { encerrarReativacao, reativando, contextoReativacao, PEDIU_SAIR } from './reativacao.js';
 
 /* Agente de IA (SDR).
  * Regra de ouro: enquanto a IA atende, o lead fica SEM corretor; quando ela termina, o CRM chama
@@ -54,7 +55,10 @@ export async function configIa(imobiliariaId: string): Promise<{ cfg: Config; us
   return { cfg, usaChaveSaas: imob.usaChaveSaas, nomeImob: imob.nome };
 }
 
-const perguntasDe = (cfg: Config) => (cfg.perguntas?.length ? cfg.perguntas : PERGUNTAS_PADRAO);
+export const perguntasDe = (cfg: Config) => (cfg.perguntas?.length ? cfg.perguntas : PERGUNTAS_PADRAO);
+/** Lead da reativação usa as perguntas próprias dela (se o dono configurou). */
+const perguntasDoLead = (cfg: Config, lead: Pick<Lead, 'reativacaoStatus'>) =>
+  (reativando(lead) && cfg.reativarPerguntas?.length ? cfg.reativarPerguntas : perguntasDe(cfg));
 
 export function ehEcoDaIa(leadId: string, texto: string | null): boolean {
   const lista = ecos.get(leadId);
@@ -139,6 +143,7 @@ export async function mensagemDoCliente(io: SocketServer, leadId: string) {
     iaMsgsCliente: sql`${leads.iaMsgsCliente} + 1`,
     iaUltimaAtividadeEm: new Date(),
     iaAguardandoDesde: sql`coalesce(${leads.iaAguardandoDesde}, now())`,
+    reativacaoStatus: sql`case when ${leads.reativacaoStatus} = 'aguardando' then 'respondeu' else ${leads.reativacaoStatus} end`,
   }).where(eq(leads.id, leadId)).returning({ imobiliariaId: leads.imobiliariaId });
   // Cada mensagem nova reinicia a contagem: a IA só responde depois de X segundos de silêncio.
   const [cfg] = row ? await db.select({ s: agentesIa.esperaSegundos }).from(agentesIa)
@@ -163,12 +168,12 @@ function perguntasDoCaso(perguntas: PerguntaIa[], dados: Record<string, string>,
     : p);
 }
 
-const dormir = (ms: number) => new Promise(res => setTimeout(res, ms));
+export const dormir = (ms: number) => new Promise(res => setTimeout(res, ms));
 // ~18 caracteres por segundo, entre 1,8 s e 9 s — parece gente digitando, sem deixar o cliente esperando demais.
-const tempoDigitacao = (texto: string) => Math.min(9000, Math.max(1800, texto.length * 55));
+export const tempoDigitacao = (texto: string) => Math.min(9000, Math.max(1800, texto.length * 55));
 
 /** Quebra a resposta em até 3 balões (a IA separa com linha em branco), como alguém no WhatsApp. */
-function baloesDe(resposta: string) {
+export function baloesDe(resposta: string) {
   const partes = resposta.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean);
   return partes.length <= 3 ? partes : [...partes.slice(0, 2), partes.slice(2).join('\n\n')];
 }
@@ -275,14 +280,23 @@ export async function passarParaRoleta(io: SocketServer, leadId: string, motivo:
   if (t) { clearTimeout(t); timers.delete(leadId); }
   const [lead] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
   if (!lead || (lead.iaStatus !== 'atendendo' && lead.iaStatus !== 'pausado')) return;
+  // Reativação: quem nunca respondeu ou disse que não quer volta pro bolsão — roleta só pra quem conversou.
+  if (reativando(lead)) {
+    if (lead.iaMsgsCliente === 0) { await encerrarReativacao(io, leadId, motivo === 'erro' ? 'erro' : 'sem_resposta'); return; }
+    if (motivo === 'sem_interesse') { await encerrarReativacao(io, leadId, 'sem_interesse'); return; }
+  }
   const [cfg] = await db.select().from(agentesIa).where(eq(agentesIa.imobiliariaId, lead.imobiliariaId)).limit(1);
-  const perguntas = cfg ? perguntasDe(cfg) : PERGUNTAS_PADRAO;
+  const perguntas = cfg ? perguntasDoLead(cfg, lead) : PERGUNTAS_PADRAO;
   const dados = lead.iaDados || {};
   const resumo = resumoDe(perguntas, dados);
   const finalidade = lead.finalidade ?? detectarFinalidade(dados.finalidade);
 
-  const [row] = await db.update(leads).set({ iaStatus: 'transferido', iaResumo: resumo, finalidade, iaAguardandoDesde: null })
-    .where(eq(leads.id, leadId)).returning();
+  const veioDaReativacao = reativando(lead);
+  const [row] = await db.update(leads).set({
+    iaStatus: 'transferido', iaResumo: resumo, finalidade, iaAguardandoDesde: null,
+    ...(veioDaReativacao ? { reativacaoStatus: 'roleta' } : {}),
+  }).where(eq(leads.id, leadId)).returning();
+  if (veioDaReativacao) await etiquetaReativado(io, row);
   registrarEvento(lead.imobiliariaId, leadId, 'ia',
     'Agente de IA passou pra roleta — ' + (MOTIVOS[motivo] || motivo) + (resumo ? '. ' + resumo.replace(/\n/g, ' · ') : ''),
     'Agente de IA');
@@ -308,10 +322,19 @@ async function descartarPelaIa(io: SocketServer, leadId: string, crit: CriterioI
     iaStatus: 'transferido', iaAguardandoDesde: null,
     iaResumo: resumoDe(perguntas, lead.iaDados || {}),
     motivoDescarte: 'Desqualificado pela IA: ' + crit.descricao,
+    ...(reativando(lead) ? { reativacaoStatus: 'desqualificado' } : {}),
     ...(rebatida ? { colunaId: rebatida.id, entrouNaColunaEm: new Date() } : {}),
   }).where(eq(leads.id, leadId)).returning();
   registrarEvento(lead.imobiliariaId, leadId, 'descarte', 'Agente de IA desqualificou o lead: ' + crit.descricao + ' — foi pro bolsão (Rebatidas)', 'Agente de IA');
   io.to('imobiliaria:' + lead.imobiliariaId).emit('lead:updated', row);
+}
+
+/** Etiqueta "Reativado pela IA" (cria na 1ª vez) no lead que voltou pra roleta pela reativação. */
+async function etiquetaReativado(io: SocketServer, lead: Lead) {
+  const NOME = 'Reativado pela IA';
+  let [t] = await db.select({ id: tags.id }).from(tags).where(and(eq(tags.imobiliariaId, lead.imobiliariaId), eq(tags.nome, NOME))).limit(1);
+  if (!t) [t] = await db.insert(tags).values({ imobiliariaId: lead.imobiliariaId, nome: NOME, cor: '#B5652F', ordem: 99 }).returning({ id: tags.id });
+  if (t) await aplicarEtiquetas(io, lead, [t.id]);
 }
 
 async function aplicarEtiquetas(io: SocketServer, lead: Lead, tagIds: string[]) {
@@ -334,7 +357,7 @@ export async function temCentralConectada(imobiliariaId: string) {
 }
 
 /** Ficha do imóvel que fecha o envio das fotos (formatação do WhatsApp: *negrito*). */
-function fichaImovel(im: ImovelSugerido) {
+export function fichaImovel(im: ImovelSugerido) {
   const aluguel = /alug/i.test(im.finalidade);
   const linhas = [
     '🏠 *' + im.titulo + '*',
@@ -352,7 +375,7 @@ function fichaImovel(im: ImovelSugerido) {
 
 /** Foto de imóvel mandada pela IA. A legenda é obrigatória: é por ela que o eco do WhatsApp é
  *  reconhecido (sem isso a foto voltaria como "humano respondendo" e pausaria a IA). */
-async function enviarFotoPelaIa(io: SocketServer, lead: Lead, url: string, legenda: string, chatIdPronto?: string) {
+export async function enviarFotoPelaIa(io: SocketServer, lead: Lead, url: string, legenda: string, chatIdPronto?: string) {
   const sessao = await sessaoCentral(lead);
   if (!sessao) throw new Error('nenhum número central conectado');
   const lista = ecos.get(lead.id) || [];
@@ -366,7 +389,7 @@ async function enviarFotoPelaIa(io: SocketServer, lead: Lead, url: string, legen
   if (row) io.to('imobiliaria:' + lead.imobiliariaId).emit('mensagem:created', row);
 }
 
-async function enviarPelaIa(io: SocketServer, lead: Lead, texto: string, chatIdPronto?: string) {
+export async function enviarPelaIa(io: SocketServer, lead: Lead, texto: string, chatIdPronto?: string) {
   const sessao = await sessaoCentral(lead);
   if (!sessao) throw new Error('nenhum número central conectado');
   const lista = ecos.get(lead.id) || [];
@@ -495,7 +518,7 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     const conf = await configIa(lead.imobiliariaId);
     if (!conf) { await passarParaRoleta(io, leadId, 'ia_desligada'); return; }
     const { cfg } = conf;
-    const perguntas = perguntasDe(cfg);
+    const perguntas = perguntasDoLead(cfg, lead);
 
     // Lead de formulário num número em que SÓ a API oficial está no ar (WAHA caiu) e o cliente nunca
     // escreveu: a Meta só deixa abrir a conversa com modelo aprovado. Manda o modelo e a IA segue
@@ -539,6 +562,11 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
       await db.update(leads).set({ iaAguardandoDesde: null }).where(eq(leads.id, leadId));
       return;
     }
+    // Reativação: "pare", "não me mande mais" → Descadastrar na hora, sem passar pela IA.
+    if (reativando(lead) && entrada && PEDIU_SAIR(entrada)) {
+      await encerrarReativacao(io, leadId, 'descadastrou');
+      return;
+    }
 
     let openaiKey: string | null = null;
     if (!conf.usaChaveSaas) {
@@ -560,7 +588,8 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     // marcadores internos (_tentou_..., _completo_turno) não são dado do cliente
     const dadosCliente = Object.fromEntries(Object.entries(dadosAtuais).filter(([k]) => !k.startsWith('_')));
     const sugeridos = cfg.consultarImoveis
-      ? await imoveisParaIa(lead.imobiliariaId, { ...dadosCliente, _texto: entrada || '' }, lead.imovelInteresseId, cfg.informarPreco)
+      ? await imoveisParaIa(lead.imobiliariaId, { ...dadosCliente, _texto: entrada || '' },
+        lead.imovelInteresseId ?? (reativando(lead) ? cfg.reativarImovelId : null), cfg.informarPreco)
       : [];
     const payload = {
       evento,
@@ -568,7 +597,8 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
       leadId,
       imobiliariaNome: conf.nomeImob,
       agente: {
-        nome: cfg.nomeAgente, tom: cfg.tom, apresentacao: cfg.apresentacao, instrucoesExtras: cfg.instrucoesExtras,
+        nome: cfg.nomeAgente, tom: cfg.tom, apresentacao: cfg.apresentacao,
+        instrucoesExtras: reativando(lead) ? [cfg.instrucoesExtras, await contextoReativacao(cfg)].filter(Boolean).join('\n\n') : cfg.instrucoesExtras,
         mensagemPassagem: cfg.mensagemPassagem, modelo: cfg.modelo,
         despedidaExplica: cfg.despedidaModo !== 'fixa',
         consultaImoveis: cfg.consultarImoveis, informarPreco: cfg.informarPreco,
@@ -789,6 +819,11 @@ export async function varrerIa(io: SocketServer) {
 
     const ultima = lead.iaUltimaAtividadeEm?.getTime() ?? lead.criadoEm.getTime();
     const min = (agora - ultima) / 60000;
+    // Reativação esperando a 1ª resposta: tem o prazo próprio (horas), e não o "sem resposta" do formulário.
+    if (lead.reativacaoStatus === 'aguardando' && lead.iaMsgsCliente === 0) {
+      if (min > conf.cfg.reativarHorasResposta * 60) await encerrarReativacao(io, lead.id, 'sem_resposta');
+      continue;
+    }
     if (lead.iaAguardandoDesde && agora - lead.iaAguardandoDesde.getTime() > 60000) {
       void rodarTurno(io, lead.id, 'mensagem');
     } else if (lead.iaTurnos === 0 && lead.iaMsgsCliente === 0 && min > 2) {

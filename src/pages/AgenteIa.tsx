@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { apiFetch } from '../lib/api';
+import ReativacaoIa from '../components/ReativacaoIa';
 
 type Pergunta = { chave?: string; rotulo: string; pergunta: string; obrigatoria: boolean; opcoes?: string[] };
 type EtiquetaIa = { tagId: string; quando: string };
@@ -125,7 +126,7 @@ export default function AgenteIa() {
   const setIaAtendeSessao = useAppStore(s => s.setIaAtendeSessao);
   const fetchSessoesWhatsapp = useAppStore(s => s.fetchSessoesWhatsapp);
   useEffect(() => { fetchSessoesWhatsapp(); }, [fetchSessoesWhatsapp]);
-  const [aba, setAba] = useState<'config' | 'atendimentos'>('config');
+  const [aba, setAba] = useState<'config' | 'atendimentos' | 'reativar'>('config');
   const [dados, setDados] = useState<Resposta | null>(null);
   const [cfg, setCfg] = useState<Config | null>(null);
   const [chave, setChave] = useState<string | undefined>(undefined);
@@ -223,7 +224,7 @@ export default function AgenteIa() {
     <div style={{ maxWidth: 1320 }}>
       {cabecalho}
       <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        {([['config', 'Configuração'], ['atendimentos', 'Atendimentos da IA']] as const).map(([v, t]) => (
+        {([['config', 'Configuração'], ['reativar', 'Reativar Rebatidas'], ['atendimentos', 'Atendimentos da IA']] as const).map(([v, t]) => (
           <button key={v} onClick={() => setAba(v)} style={{
             padding: '8px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600,
             border: '1px solid ' + (aba === v ? 'var(--terra)' : 'var(--line)'),
@@ -232,7 +233,9 @@ export default function AgenteIa() {
         ))}
       </div>
 
-      {aba === 'atendimentos' ? (
+      {aba === 'reativar' ? (
+        <ReativacaoIa />
+      ) : aba === 'atendimentos' ? (
         <Atendimentos turnos={turnos} />
       ) : (
         <>

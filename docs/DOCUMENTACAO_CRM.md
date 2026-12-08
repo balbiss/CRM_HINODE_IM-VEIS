@@ -523,3 +523,17 @@ mandava esse pro histórico ("Respostas do formulário: ...").
 ## 2026-11-19 — Removido botão "Distribuir N leads sem corretor" (Roletas)
 
 - Pedido do dono: o botão na tela de Roletas jogava de uma vez todos os leads sem corretor da coluna LEAD NOVO (3.347) na roleta — perigoso. Removido do front (src/pages/Roleta.tsx). Distribuição de leads parados continua pelo Bolsão / Importações, com escolha do que distribuir.
+
+## 2026-12-08 — Reativação das Rebatidas pela IA (pedido do dono)
+- **O quê:** o Agente de IA chama sozinho leads parados no bolsão e reaproveita o mesmo atendimento (n8n `/webhook/hinode-agente-ia`), sem mudar o workflow.
+- **Arquivos:** `server/src/lib/reativacao.ts` (agendador `reativarRebatidas` a cada minuto no `index.ts`, `encerrarReativacao`, `condicaoElegivel`, `relatorioReativacao`, `PEDIU_SAIR`, `montarAbertura`); ganchos em `lib/agenteIa.ts` (perguntas e prompt da reativação, catálogo com o empreendimento em destaque, "pare" → Descadastrar, roleta + etiqueta "Reativado pela IA", sem resposta em X horas); `lib/numeros.ts` (o número da reativação fica reservado); rotas `GET/PUT /api/agente-ia/reativacao` e `GET /api/agente-ia/reativacao/relatorio?dias=`; tela `src/components/ReativacaoIa.tsx` (aba "Reativar Rebatidas" em Agente de IA).
+- **Migração 0064_reativacao_ia:** em `agentes_ia`: `reativar_ativo`, `reativar_limite_dia` (30), `reativar_sessao_id`, `reativar_dias_parado` (30), `reativar_horas_resposta` (48), `reativar_mensagens`, `reativar_prompt`, `reativar_perguntas`, `reativar_imovel_id`, `reativar_fotos_abertura` (3). Em `leads`: `reativacao_em` e `reativacao_status` (aguardando | respondeu | roleta | sem_interesse | sem_resposta | descadastrou | desqualificado | sem_whatsapp | erro).
+- **Quem entra:** lead sem corretor, na coluna REBATIDA ou descartado com motivo Sem Resposta, Parou de Responder, Sem Interesse ou Aprovado/Desistiu. O telefone precisa ter 10 dígitos ou mais e o lead não pode estar marcado em `sem_whatsapp_em`. Não pode ter robô de follow-up ativo, nem mensagem ou ação nos últimos N dias. Nunca foi reativado, ou foi há mais de 90 dias. A ordem é mista (antigo, médio, recente, em rodízio).
+- **Envio:** só no horário de atendimento da imobiliária E com a roleta aberta, até 1 h antes do corte (`corteDoDia` de roletaOka: seg–sex 17h, sáb 14h, dom nunca), 1 lead a cada 1–3 min por imobiliária, até o limite do dia (fuso de SP; número sem WhatsApp não conta no limite). Antes de enviar, confere o número com `resolverChatId`. O texto é sorteado entre as versões, com {nome}, {agente} e {imobiliaria}. Linha em branco separa os balões, e aparece "digitando…". Depois saem as fotos e a ficha do empreendimento em destaque, se houver.
+- **Fim:**
+  - respondeu e foi qualificado, pediu uma pessoa, bateu no limite de mensagens ou sumiu no meio → `passarParaRoleta` normal + etiqueta "Reativado pela IA";
+  - nunca respondeu em X horas, ou deu erro antes de responder → volta pro bolsão com descarte Sem Resposta;
+  - sem interesse → volta pro bolsão com descarte Sem Interesse;
+  - desqualificado por critério → bolsão (regra que já existia);
+  - "pare" / "não me mande mais", por texto ou áudio transcrito → despedida + Descadastrar.
+- **Pré-requisitos:** Agente de IA ligado (chave OpenAI própria) e um número central separado conectado no WAHA.

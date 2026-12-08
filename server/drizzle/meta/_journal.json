@@ -449,6 +449,13 @@
       "when": 1796406076520,
       "tag": "0063_lead_sem_whatsapp",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1796406136520,
+      "tag": "0064_reativacao_ia",
+      "breakpoints": true
     }
   ]
 }

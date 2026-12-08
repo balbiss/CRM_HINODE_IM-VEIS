@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { and, desc, eq } from 'drizzle-orm';
 import type { Server as SocketServer } from 'socket.io';
 import { db } from '../db/client.js';
-import { agentesIa, iaTurnos, imobiliarias, leads, tags } from '../db/schema.js';
+import { agentesIa, iaTurnos, imobiliarias, imoveis, leads, sessoesWhatsapp, tags } from '../db/schema.js';
+import { MENSAGENS_PADRAO, relatorioReativacao } from '../lib/reativacao.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { cifrar, decifrar } from '../lib/crypto.js';
 import { PERGUNTAS_PADRAO, pausarIa, passarParaRoleta } from '../lib/agenteIa.js';
@@ -170,6 +171,83 @@ export function agenteIaRouter(io: SocketServer) {
     if (l.iaStatus !== 'atendendo' && l.iaStatus !== 'pausado') return res.status(400).json({ error: 'A IA não está com esse lead.' });
     await passarParaRoleta(io, l.id, 'manual');
     res.json({ ok: true });
+  });
+
+  // --- Reativação das Rebatidas (lib/reativacao.ts) ---
+  const reativacaoSchema = z.object({
+    reativarAtivo: z.boolean(),
+    reativarLimiteDia: z.number().int().min(1).max(200),
+    reativarSessaoId: z.string().uuid().nullable(),
+    reativarDiasParado: z.number().int().min(1).max(365),
+    reativarHorasResposta: z.number().int().min(6).max(168),
+    reativarMensagens: z.array(z.string().max(700)).max(10),
+    reativarPrompt: z.string().max(3000),
+    reativarPerguntas: z.array(perguntaSchema).max(12),
+    reativarImovelId: z.string().uuid().nullable(),
+    reativarFotosAbertura: z.number().int().min(0).max(8),
+  });
+
+  router.get('/reativacao', async (req, res) => {
+    const { imobiliariaId } = req.auth!;
+    const [cfg] = await db.select().from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
+    const numeros = await db.select({ id: sessoesWhatsapp.id, rotulo: sessoesWhatsapp.rotulo, numero: sessoesWhatsapp.numero, status: sessoesWhatsapp.status })
+      .from(sessoesWhatsapp).where(and(eq(sessoesWhatsapp.imobiliariaId, imobiliariaId), eq(sessoesWhatsapp.escopo, 'central')));
+    const lista = await db.select({ id: imoveis.id, titulo: imoveis.titulo, imagens: imoveis.imagens }).from(imoveis).where(eq(imoveis.imobiliariaId, imobiliariaId));
+    res.json({
+      agenteAtivo: !!cfg?.ativo,
+      config: cfg ? {
+        reativarAtivo: cfg.reativarAtivo, reativarLimiteDia: cfg.reativarLimiteDia, reativarSessaoId: cfg.reativarSessaoId,
+        reativarDiasParado: cfg.reativarDiasParado, reativarHorasResposta: cfg.reativarHorasResposta,
+        reativarMensagens: cfg.reativarMensagens?.length ? cfg.reativarMensagens : MENSAGENS_PADRAO,
+        reativarPrompt: cfg.reativarPrompt, reativarPerguntas: cfg.reativarPerguntas ?? [],
+        reativarImovelId: cfg.reativarImovelId, reativarFotosAbertura: cfg.reativarFotosAbertura,
+      } : null,
+      mensagensPadrao: MENSAGENS_PADRAO,
+      numeros,
+      imoveis: lista.map(i => ({ id: i.id, titulo: i.titulo, fotos: (i.imagens ?? []).length, capa: (i.imagens ?? [])[0] ?? null })),
+    });
+  });
+
+  router.put('/reativacao', async (req, res) => {
+    const { imobiliariaId } = req.auth!;
+    const parsed = reativacaoSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos' });
+    const d = parsed.data;
+    const [cfg] = await db.select({ ativo: agentesIa.ativo }).from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
+    if (!cfg) return res.status(400).json({ error: 'Configure e salve o Agente de IA primeiro.' });
+    if (d.reativarAtivo && !cfg.ativo) return res.status(400).json({ error: 'Ligue o Agente de IA antes de ligar a reativação.' });
+    if (d.reativarAtivo && !d.reativarSessaoId) return res.status(400).json({ error: 'Escolha o número de WhatsApp da reativação.' });
+    if (d.reativarSessaoId) {
+      const [s] = await db.select({ id: sessoesWhatsapp.id }).from(sessoesWhatsapp).where(and(eq(sessoesWhatsapp.id, d.reativarSessaoId),
+        eq(sessoesWhatsapp.imobiliariaId, imobiliariaId), eq(sessoesWhatsapp.escopo, 'central'))).limit(1);
+      if (!s) return res.status(400).json({ error: 'Número não encontrado.' });
+    }
+    if (d.reativarImovelId) {
+      const [i] = await db.select({ id: imoveis.id }).from(imoveis).where(and(eq(imoveis.id, d.reativarImovelId), eq(imoveis.imobiliariaId, imobiliariaId))).limit(1);
+      if (!i) return res.status(400).json({ error: 'Imóvel não encontrado.' });
+    }
+    const vistas = new Set<string>();
+    const perguntasOk = d.reativarPerguntas.map(p => {
+      let chave = slug(p.chave || p.rotulo) || 'pergunta';
+      while (vistas.has(chave)) chave += '_2';
+      vistas.add(chave);
+      return { chave, rotulo: p.rotulo.trim(), pergunta: p.pergunta.trim(), obrigatoria: p.obrigatoria, ...(p.opcoes?.length ? { opcoes: p.opcoes } : {}) };
+    });
+    const mensagens = d.reativarMensagens.map(m => m.trim()).filter(Boolean);
+    await db.update(agentesIa).set({
+      ...d, reativarPerguntas: perguntasOk, reativarPrompt: d.reativarPrompt.trim(),
+      // igual às do sistema = guarda vazio (assim melhorias futuras no texto padrão chegam sozinhas)
+      reativarMensagens: JSON.stringify(mensagens) === JSON.stringify(MENSAGENS_PADRAO) ? [] : mensagens,
+      atualizadoEm: new Date(),
+    }).where(eq(agentesIa.imobiliariaId, imobiliariaId));
+    res.json({ ok: true });
+  });
+
+  router.get('/reativacao/relatorio', async (req, res) => {
+    const { imobiliariaId } = req.auth!;
+    const dias = Math.min(365, Math.max(1, Number(req.query.dias) || 30));
+    const [cfg] = await db.select({ d: agentesIa.reativarDiasParado }).from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
+    res.json(await relatorioReativacao(imobiliariaId, dias, cfg?.d ?? 30));
   });
 
   return router;

@@ -225,6 +225,10 @@ export const leads = pgTable('leads', {
   iaUltimaAtividadeEm: timestamp('ia_ultima_atividade_em', { withTimezone: true }),
   // Mensagem do cliente ainda sem resposta da IA (garante o turno mesmo se o servidor reiniciar).
   iaAguardandoDesde: timestamp('ia_aguardando_desde', { withTimezone: true }),
+  // Reativação pela IA (lib/reativacao.ts): quando foi chamado e como terminou
+  // (aguardando | respondeu | roleta | sem_interesse | sem_resposta | descadastrou | desqualificado | sem_whatsapp | erro).
+  reativacaoEm: timestamp('reativacao_em', { withTimezone: true }),
+  reativacaoStatus: text('reativacao_status'),
   // --- Importação por planilha ---
   // Lote de onde o lead veio. Enquanto `importacaoPendente`, o lead fica guardado: fora do
   // Kanban, da roleta automática e do "distribuir pendentes" — só o dono/gerente distribui.
@@ -532,6 +536,20 @@ export const agentesIa = pgTable('agentes_ia', {
   chaveIv: text('chave_iv'),
   chaveTag: text('chave_tag'),
   modelo: text('modelo').notNull().default('gpt-4.1-mini'),
+  // --- Reativação das Rebatidas: a IA chama leads parados no bolsão, devagar, por um número separado ---
+  reativarAtivo: boolean('reativar_ativo').notNull().default(false),
+  reativarLimiteDia: integer('reativar_limite_dia').notNull().default(30),
+  reativarSessaoId: uuid('reativar_sessao_id').references(() => sessoesWhatsapp.id, { onDelete: 'set null' }),
+  reativarDiasParado: integer('reativar_dias_parado').notNull().default(30),
+  reativarHorasResposta: integer('reativar_horas_resposta').notNull().default(48),
+  // Variações da 1ª mensagem ({nome}, {agente}, {imobiliaria}); vazio = as do sistema.
+  reativarMensagens: jsonb('reativar_mensagens').$type<string[]>().notNull().default([]),
+  // Como a IA conversa nesse caso (vai junto das instruções do agente) e o que ela pergunta (vazio = as do agente).
+  reativarPrompt: text('reativar_prompt').notNull().default(''),
+  reativarPerguntas: jsonb('reativar_perguntas').$type<PerguntaIa[]>().notNull().default([]),
+  // Empreendimento em destaque: fotos + ficha logo depois da 1ª mensagem, e a IA fala dele na conversa.
+  reativarImovelId: uuid('reativar_imovel_id').references((): AnyPgColumn => imoveis.id, { onDelete: 'set null' }),
+  reativarFotosAbertura: integer('reativar_fotos_abertura').notNull().default(3),
   atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
 });
 

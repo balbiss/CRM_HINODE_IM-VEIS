@@ -53,6 +53,7 @@ import { bootstrapAdminPlataforma, varrerInadimplencia } from './lib/bootstrapPl
 import { varrerTarefasVencidas } from './lib/tarefas.js';
 import { varrerFollowups } from './lib/followup.js';
 import { varrerIa } from './lib/agenteIa.js';
+import { reativarRebatidas } from './lib/reativacao.js';
 import { relatoriosRouter } from './routes/relatorios.js';
 import { criativosRouter } from './routes/criativos.js';
 import { atualizarCriativosDeTodas } from './lib/criativos.js';
@@ -157,6 +158,7 @@ const varrerMinuto = () => {
   varrerTarefasVencidas(io).catch(err => console.error('Tarefas: varredura falhou —', err.message));
   varrerFollowups(io).catch(err => console.error('Follow-up: varredura falhou —', err.message));
   varrerIa(io).catch(err => console.error('Agente IA: varredura falhou —', err.message));
+  reativarRebatidas(io).catch(err => console.error('Reativação: falhou —', err.message));
   lembretesCreditoDaHora().catch(err => console.error('Crédito: lembrete falhou —', err.message));
   desligarFimDeExpediente(io).catch(err => console.error('Roleta: fim de expediente falhou —', err.message));
   reatribuirSlaVencido(io).catch(err => console.error('Roleta: SLA falhou —', err.message));
