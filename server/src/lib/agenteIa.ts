@@ -368,11 +368,12 @@ export async function temCentralConectada(imobiliariaId: string) {
 }
 
 /** Ficha do imóvel que fecha o envio das fotos (formatação do WhatsApp: *negrito*). */
-export function fichaImovel(im: ImovelSugerido) {
+/** semNome: na reativação o dono não quer o nome do empreendimento pro cliente, só o bairro. */
+export function fichaImovel(im: ImovelSugerido, semNome = false) {
   const aluguel = /alug/i.test(im.finalidade);
   const linhas = [
-    '🏠 *' + im.titulo + '*',
-    im.local ? '📍 ' + im.local : '',
+    semNome ? '' : '🏠 *' + im.titulo + '*',
+    im.local ? (semNome ? '🏠 *' + im.local + '*' : '📍 ' + im.local) : '',
     im.preco ? '💰 R$ ' + im.preco.toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + (aluguel ? '/mês' : '') : '💰 Valores: o corretor te passa',
     [im.condominio ? 'Condomínio R$ ' + im.condominio.toLocaleString('pt-BR', { maximumFractionDigits: 0 }) : '',
       im.iptu ? 'IPTU R$ ' + im.iptu.toLocaleString('pt-BR', { maximumFractionDigits: 0 }) : ''].filter(Boolean).join(' · '),
@@ -604,7 +605,7 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     // marcadores internos (_tentou_..., _completo_turno) não são dado do cliente
     const dadosCliente = Object.fromEntries(Object.entries(dadosAtuais).filter(([k]) => !k.startsWith('_')));
     const sugeridos = cfg.consultarImoveis
-      ? await imoveisParaIa(lead.imobiliariaId, { ...dadosCliente, _texto: entrada || '' },
+      ? await imoveisParaIa(lead.imobiliariaId, { ...dadosCliente, _texto: entrada || '', ...(reativando(lead) ? { _sem_preco_no_texto: '1' } : {}) },
         lead.imovelInteresseId ?? (reativando(lead) ? cfg.reativarImovelId : null), cfg.informarPreco)
       : [];
     const payload = {
@@ -727,7 +728,10 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     const ultimaDaIa = [...historico].reverse().find(m => m.papel === 'atendente')?.texto || '';
     const clientePediuFoto = /foto|imagem|image|v[eê]r|mostr|manda|envi/i.test(entrada || '')
       || (/foto/i.test(ultimaDaIa) && /\b(sim|quero|pode|claro|manda|bora|opa|ok|beleza|gostei|show)\b/i.test(entrada || ''));
-    const imFotos = r.enviarFotos && clientePediuFoto && !decisao.startsWith('descartar')
+    // Reativação: o roteiro do dono manda as fotos por iniciativa da IA ("olha só como fica o apê"),
+    // então ali pode sem o cliente pedir — mas só uma vez por conversa (nenhuma imagem enviada ainda).
+    const fotoNaReativacao = reativando(lead) && !msgs.some(m => m.direcao === "out" && m.anexoTipo === "imagem");
+    const imFotos = r.enviarFotos && (clientePediuFoto || fotoNaReativacao) && !decisao.startsWith('descartar')
       ? sugeridos.find(s => s.codigo === r.enviarFotos) : undefined;
     const imInteresse = imFotos ?? (r.imovelInteresse ? sugeridos.find(s => s.codigo === r.imovelInteresse) : undefined);
     // Com fotos, a ordem é: 1º balão ("te mando as fotos 👇") → fotos → ficha → o resto (a próxima pergunta).
@@ -774,7 +778,7 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
       }
       if (fotosEnviadas) {
         await dormir(1500);
-        await enviarPelaIa(io, lead, fichaImovel(imFotos), alvo?.chatId ?? undefined).catch(e => console.error('agente IA ficha:', (e as Error).message));
+        await enviarPelaIa(io, lead, fichaImovel(imFotos, reativando(lead)), alvo?.chatId ?? undefined).catch(e => console.error('agente IA ficha:', (e as Error).message));
       }
     }
     // Resto da resposta (normalmente a próxima pergunta) só depois das fotos e da ficha.

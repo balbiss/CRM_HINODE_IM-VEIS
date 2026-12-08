@@ -181,7 +181,7 @@ export function agenteIaRouter(io: SocketServer) {
     reativarDiasParado: z.number().int().min(1).max(365),
     reativarHorasResposta: z.number().int().min(6).max(168),
     reativarMensagens: z.array(z.string().max(700)).max(10),
-    reativarPrompt: z.string().max(3000),
+    reativarPrompt: z.string().max(15000),
     reativarPerguntas: z.array(perguntaSchema).max(12),
     reativarImovelId: z.string().uuid().nullable(),
     reativarFotosAbertura: z.number().int().min(0).max(8),

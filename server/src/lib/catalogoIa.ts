@@ -67,7 +67,8 @@ export async function imoveisParaIa(
   const finTxt = norm(dados.finalidade || dados._texto || '');
   const fin = /alug|loca/.test(finTxt) ? 'alug' : /compr|vend|invest/.test(finTxt) ? 'vend' : null;
   const tipo = tipoCanonico(dados.tipo_imovel || '') ?? tipoCanonico(dados._texto || '');
-  const max = valorMaximo(dados.faixa_valor) ?? valorMaximo(dados._texto);
+  // _sem_preco_no_texto: na reativação a conversa fala de RENDA ("ganho 4 mil"), que não é teto de preço do imóvel
+  const max = valorMaximo(dados.faixa_valor) ?? (dados._sem_preco_no_texto ? null : valorMaximo(dados._texto));
   const qts = quartosPedidos(dados);
   const regiao = norm(dados.regiao || '');
   const tokensRegiao = /sem preferencia|qualquer|tanto faz/.test(regiao) ? [] : regiao.split(/[^a-z0-9]+/).filter(t => t.length >= 4);

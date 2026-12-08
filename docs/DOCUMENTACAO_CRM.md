@@ -562,3 +562,12 @@ mandava esse pro histórico ("Respostas do formulário: ...").
 - **`configIa(imob, modo)`**: `'normal'` exige `ativo`; `'reativacao'` aceita `ativo` OU `reativar_ativo` (usado pra chamar leads novos); `'conversa'` só exige a config existir (usado em `rodarTurno`/`varrerIa`/transcrição quando o lead já está reativando). Resultado: desligar a reativação para de chamar novos, mas as conversas em andamento seguem (respostas, lembretes, roleta). Antes, desligar matava a conversa e o lead caía em Sem Resposta.
 - **Conversas:** dono/gerente têm no menu de corretor o grupo "Números da imobiliária" (GET `/api/whatsapp/numeros-centrais`), valor `num:<sessaoId>`, filtra por `lead.sessaoWhatsappId`. O chip da Reativação aparece como "📱 Reativação (IA)".
 - Testado local: com o agente geral desligado e a reativação ligada, a IA chama e conversa; após desligar a reativação, o lead continua aguardando/atendendo, a IA responde e nenhum lead novo é chamado.
+
+## Reativação: prompt da "Gabi" do dono configurado (08/12)
+
+- `reativarPrompt` aceita até 15.000 caracteres (era 3.000): o roteiro do dono tem ~13 mil.
+- **Fotos por iniciativa da IA na reativação:** `fotoNaReativacao` libera `enviarFotos` sem o cliente pedir, só se nenhuma imagem saiu nas últimas 20 mensagens (uma vez por conversa). Fora da reativação continua a trava "só se o cliente pediu".
+- **Catálogo na reativação:** `imoveisParaIa` recebe `_sem_preco_no_texto` e não usa valor solto da mensagem como teto de preço (na reativação o cliente fala de RENDA, "ganho 4 mil", que derrubava todos os imóveis).
+- **Ficha sem nome do empreendimento na reativação:** `fichaImovel(im, semNome)` troca o título pelo bairro/cidade (pedido do dono: só fala o bairro).
+- Config gravada em produção: agente "Gabi", `informar_preco=false`, `max_mensagens=25`; 4 aberturas do dono; 12 perguntas (regiao/renda/interesse/proximo_passo obrigatórias, "próximo passo" por último pra só passar pro corretor depois de aceitar visita/análise; `tipo_imovel`=Apartamento anotado sem perguntar pra o catálogo achar o apê da cidade); lembretes 24 h e 72 h (2 pra quem nunca respondeu, 2 pra quem parou), desiste 24 h depois do último.
+- Pendências do dono no prompt (marcadas [PREENCHER] no documento dele): site/Instagram, empreendimentos e imóveis de Taubaté (catálogo não tem nenhum), diferenciais.

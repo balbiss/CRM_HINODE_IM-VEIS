@@ -357,7 +357,7 @@ async function enviarDestaque(io: SocketServer, lead: Lead, cfg: Config, im: Awa
     await enviarFotoPelaIa(io, lead, fotos[i], '📷 ' + (i + 1 + pular) + '/' + (fotos.length + pular), chatId).catch(e => console.error('reativação foto:', (e as Error).message));
   }
   if (fotos.length) await dormir(1500);
-  await enviarPelaIa(io, lead, fichaImovel(im), chatId).catch(e => console.error('reativação ficha:', (e as Error).message));
+  await enviarPelaIa(io, lead, fichaImovel(im, true), chatId).catch(e => console.error('reativação ficha:', (e as Error).message));
 }
 
 /** Números do painel: quantos foram chamados no período e como terminou cada um. */
