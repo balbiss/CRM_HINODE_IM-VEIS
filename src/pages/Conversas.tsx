@@ -95,7 +95,10 @@ export default function Conversas() {
   const [convNumero, setConvNumero] = useState('');
   const convBase = useMemo(() => filtrarBuscaLeads(allLeads
     .filter(l => conversaPorLead.has(l.id))
-    .filter(l => (isManager ? (convCorretor === 'Todos os corretores' || l.corretor === convCorretor) : l.corretor === meNome))
+    .filter(l => (isManager
+      // 'num:<id>' = conversas do número da imobiliária (ex.: o chip da Reativação/IA), escolhido no mesmo menu
+      ? (convCorretor === 'Todos os corretores' || (convCorretor.startsWith('num:') ? l.sessaoWhatsappId === convCorretor.slice(4) : l.corretor === convCorretor))
+      : l.corretor === meNome))
     .filter(l => !convTag || l.tags.includes(convTag))
     .filter(l => !convNumero || l.sessaoWhatsappId === convNumero)
     , q)
@@ -125,6 +128,11 @@ export default function Conversas() {
               <select value={convCorretor} onChange={e => setConvCorretor(e.target.value)} style={{ width: '100%', padding: '9px 12px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--bg)', fontSize: 13, boxSizing: 'border-box' }}>
                 <option>Todos os corretores</option>
                 {perfis.filter(perfilAtivo).map(p => <option key={p.id} value={p.nome}>{nomeNaLista(p)}</option>)}
+                {numerosCentrais.length > 0 && (
+                  <optgroup label="Números da imobiliária">
+                    {numerosCentrais.map(n => <option key={n.id} value={'num:' + n.id}>{'📱 ' + (n.rotulo || (n.numero ? '+' + n.numero : 'Número')) + (/reativa/i.test(n.rotulo || '') ? ' (IA)' : '')}</option>)}
+                  </optgroup>
+                )}
               </select>
             )}
             {variosNumeros && (

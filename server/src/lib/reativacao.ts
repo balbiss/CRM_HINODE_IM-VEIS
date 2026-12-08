@@ -249,7 +249,7 @@ export async function reativarRebatidas(io: SocketServer) {
 }
 
 async function reativarUm(io: SocketServer, imobiliariaId: string) {
-  const conf = await configIa(imobiliariaId, true);
+  const conf = await configIa(imobiliariaId, 'reativacao');
   if (!conf || !conf.cfg.reativarAtivo || !conf.cfg.reativarSessaoId) return;
   const { cfg } = conf;
   const sessaoId = conf.cfg.reativarSessaoId;
