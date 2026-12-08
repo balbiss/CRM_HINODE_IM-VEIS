@@ -20,7 +20,7 @@ type Config = {
 };
 type Numero = { id: string; rotulo: string | null; numero: string | null; status: string };
 type Imovel = { id: string; titulo: string; fotos: number; capa: string | null };
-type Resposta = { agenteAtivo: boolean; config: Config | null; mensagensPadrao: string[]; msgCorretorPadrao?: string; numeros: Numero[]; imoveis: Imovel[] };
+type Resposta = { agenteAtivo: boolean; precisaChave?: boolean; config: Config | null; mensagensPadrao: string[]; msgCorretorPadrao?: string; numeros: Numero[]; imoveis: Imovel[] };
 type Relatorio = {
   hoje: number; elegiveis: number; chamados: number; aguardando: number; conversando: number; responderam: number; roleta: number;
   avancaram: number; semInteresse: number; semResposta: number; pararam?: number; descadastrou: number; semWhatsapp: number;
@@ -145,10 +145,11 @@ export default function ReativacaoIa() {
 
   return (
     <>
-      {!dados.agenteAtivo && (
+      {/* a reativação liga sozinha aqui (não precisa do "Agente de IA ligado" da Configuração); só precisa da chave */}
+      {dados.precisaChave && (
         <div style={{ ...card, borderColor: 'var(--terra)', background: 'var(--terraSoft)' }}>
           <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
-            O <b>Agente de IA está desligado</b>. A reativação usa o mesmo agente (a mesma chave da OpenAI), então ligue ele na aba <b>Configuração</b> primeiro.
+            Falta a <b>chave da OpenAI</b>. Cadastre ela na aba <b>Configuração</b> (quadro Chave da OpenAI) e volte aqui pra ligar a reativação.
           </p>
         </div>
       )}

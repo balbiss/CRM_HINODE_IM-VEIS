@@ -197,12 +197,14 @@ export function agenteIaRouter(io: SocketServer) {
 
   router.get('/reativacao', async (req, res) => {
     const { imobiliariaId } = req.auth!;
+    const imobG = await imobDe(imobiliariaId);
     const [cfg] = await db.select().from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
     const numeros = await db.select({ id: sessoesWhatsapp.id, rotulo: sessoesWhatsapp.rotulo, numero: sessoesWhatsapp.numero, status: sessoesWhatsapp.status })
       .from(sessoesWhatsapp).where(and(eq(sessoesWhatsapp.imobiliariaId, imobiliariaId), eq(sessoesWhatsapp.escopo, 'central')));
     const lista = await db.select({ id: imoveis.id, titulo: imoveis.titulo, imagens: imoveis.imagens }).from(imoveis).where(eq(imoveis.imobiliariaId, imobiliariaId));
     res.json({
       agenteAtivo: !!cfg?.ativo,
+      precisaChave: !imobG?.usaChaveSaas && !cfg?.chaveCifrada,
       config: cfg ? {
         reativarAtivo: cfg.reativarAtivo, reativarLimiteDia: cfg.reativarLimiteDia, reativarSessaoId: cfg.reativarSessaoId,
         reativarDiasParado: cfg.reativarDiasParado, reativarHorasResposta: cfg.reativarHorasResposta,
@@ -226,11 +228,14 @@ export function agenteIaRouter(io: SocketServer) {
     const parsed = reativacaoSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dados inválidos' });
     const d = parsed.data;
-    let [cfg] = await db.select({ ativo: agentesIa.ativo }).from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
+    let [cfg] = await db.select({ ativo: agentesIa.ativo, chave: agentesIa.chaveCifrada }).from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
     // Agente ainda nunca configurado: cria a linha dele desligado (dá pra montar a reativação e conectar o número antes)
-    if (!cfg) [cfg] = await db.insert(agentesIa).values({ imobiliariaId, ativo: false }).onConflictDoNothing().returning({ ativo: agentesIa.ativo });
+    if (!cfg) [cfg] = await db.insert(agentesIa).values({ imobiliariaId, ativo: false }).onConflictDoNothing().returning({ ativo: agentesIa.ativo, chave: agentesIa.chaveCifrada });
     if (!cfg) return res.status(400).json({ error: 'Tente de novo.' });
-    if (d.reativarAtivo && !cfg.ativo) return res.status(400).json({ error: 'Ligue o Agente de IA antes de ligar a reativação.' });
+    // a reativação liga sozinha (não depende do "Agente de IA ligado"); só precisa da chave da OpenAI
+    const imobR = await imobDe(imobiliariaId);
+    if (d.reativarAtivo && !imobR?.liberada) return res.status(403).json({ error: 'O Agente de IA não está liberado no seu plano.' });
+    if (d.reativarAtivo && !imobR?.usaChaveSaas && !cfg.chave) return res.status(400).json({ error: 'Cadastre a chave da OpenAI na aba Configuração antes de ligar a reativação.' });
     if (d.reativarAtivo && !d.reativarSessaoId) return res.status(400).json({ error: 'Escolha o número de WhatsApp da reativação.' });
     if (d.reativarSessaoId) {
       const [s] = await db.select({ id: sessoesWhatsapp.id }).from(sessoesWhatsapp).where(and(eq(sessoesWhatsapp.id, d.reativarSessaoId),

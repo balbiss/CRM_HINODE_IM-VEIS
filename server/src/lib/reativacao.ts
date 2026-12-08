@@ -238,7 +238,7 @@ const rand = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1
 /** Roda a cada minuto (index.ts): no máximo 1 lead por imobiliária a cada 1–3 min, no horário de atendimento. */
 export async function reativarRebatidas(io: SocketServer) {
   const ativos = await db.select({ imobiliariaId: agentesIa.imobiliariaId }).from(agentesIa)
-    .where(and(eq(agentesIa.ativo, true), eq(agentesIa.reativarAtivo, true)));
+    .where(eq(agentesIa.reativarAtivo, true));
   for (const { imobiliariaId } of ativos) {
     if (rodando.has(imobiliariaId) || Date.now() < (proximoEnvio.get(imobiliariaId) || 0)) continue;
     rodando.add(imobiliariaId);
@@ -249,7 +249,7 @@ export async function reativarRebatidas(io: SocketServer) {
 }
 
 async function reativarUm(io: SocketServer, imobiliariaId: string) {
-  const conf = await configIa(imobiliariaId);
+  const conf = await configIa(imobiliariaId, true);
   if (!conf || !conf.cfg.reativarAtivo || !conf.cfg.reativarSessaoId) return;
   const { cfg } = conf;
   const sessaoId = conf.cfg.reativarSessaoId;

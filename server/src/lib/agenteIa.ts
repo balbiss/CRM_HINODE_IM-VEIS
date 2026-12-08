@@ -46,12 +46,14 @@ const INTERVALO_PRIMEIRO_CONTATO_MS = 20000;
 type Config = typeof agentesIa.$inferSelect;
 type Lead = typeof leads.$inferSelect;
 
-export async function configIa(imobiliariaId: string): Promise<{ cfg: Config; usaChaveSaas: boolean; nomeImob: string } | null> {
+/** paraReativacao: a reativação das Rebatidas liga/desliga na aba dela (Oka 08/12) — funciona mesmo com o
+ *  "Agente de IA ligado" da Configuração desligado (esse vale pro atendimento de leads novos). */
+export async function configIa(imobiliariaId: string, paraReativacao = false): Promise<{ cfg: Config; usaChaveSaas: boolean; nomeImob: string } | null> {
   const [imob] = await db.select({ liberada: imobiliarias.iaLiberada, usaChaveSaas: imobiliarias.iaUsaChaveSaas, nome: imobiliarias.nome })
     .from(imobiliarias).where(eq(imobiliarias.id, imobiliariaId)).limit(1);
   if (!imob?.liberada) return null;
   const [cfg] = await db.select().from(agentesIa).where(eq(agentesIa.imobiliariaId, imobiliariaId)).limit(1);
-  if (!cfg?.ativo) return null;
+  if (!cfg || !(cfg.ativo || (paraReativacao && cfg.reativarAtivo))) return null;
   return { cfg, usaChaveSaas: imob.usaChaveSaas, nomeImob: imob.nome };
 }
 
@@ -414,7 +416,7 @@ export async function enviarPelaIa(io: SocketServer, lead: Lead, texto: string, 
 export async function transcreverAudio(imobiliariaId: string, audioUrl: string): Promise<string | null> {
   const url = process.env.N8N_AGENTE_IA_TRANSCRICAO_URL;
   if (!url) return null;
-  const conf = await configIa(imobiliariaId);
+  const conf = await configIa(imobiliariaId, true); // só é chamado pra lead que a IA está atendendo
   if (!conf) return null;
   let openaiKey: string | null = null;
   if (!conf.usaChaveSaas) {
@@ -522,7 +524,7 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     const [lead] = await db.select().from(leads).where(eq(leads.id, leadId)).limit(1);
     if (!lead || lead.iaStatus !== 'atendendo') return;
     if (evento === 'primeiro_contato' && (lead.iaTurnos > 0 || lead.iaMsgsCliente > 0)) return;
-    const conf = await configIa(lead.imobiliariaId);
+    const conf = await configIa(lead.imobiliariaId, reativando(lead));
     if (!conf) { await passarParaRoleta(io, leadId, 'ia_desligada'); return; }
     const { cfg } = conf;
     // Lembrete da reativação: a IA escreve olhando a conversa; o CRM decide quando e quantos.
@@ -832,8 +834,9 @@ export async function varrerIa(io: SocketServer) {
   const agora = Date.now();
   for (const lead of ativos) {
     if (processando.has(lead.id) || timers.has(lead.id) || primeiroAgendado.has(lead.id)) continue;
-    if (!confPorImob.has(lead.imobiliariaId)) confPorImob.set(lead.imobiliariaId, await configIa(lead.imobiliariaId));
-    const conf = confPorImob.get(lead.imobiliariaId);
+    const chaveConf = lead.imobiliariaId + (reativando(lead) ? ':reat' : '');
+    if (!confPorImob.has(chaveConf)) confPorImob.set(chaveConf, await configIa(lead.imobiliariaId, reativando(lead)));
+    const conf = confPorImob.get(chaveConf);
     if (!conf) { await passarParaRoleta(io, lead.id, 'ia_desligada'); continue; }
 
     const ultima = lead.iaUltimaAtividadeEm?.getTime() ?? lead.criadoEm.getTime();
