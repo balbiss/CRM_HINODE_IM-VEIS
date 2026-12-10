@@ -131,7 +131,9 @@ export function whatsappRouter(io: SocketServer) {
         }
         numeroRaw = alt;
       }
-      const numero = soDigitos(numeroRaw);
+      // JID com aparelho ("5512...:99@s.whatsapp.net" — ex.: robô de IA da Meta de conta Business responde
+      // pelo aparelho 99): o ":99" virava dígito, o número passava de 13 e a mensagem era descartada (10/12).
+      const numero = soDigitos(numeroRaw.replace(/:\d+(?=@)/, ''));
       const texto: string | null = p.body || p._data?.Message?.conversation || null;
       const waId: string | undefined = p.id;
       // Número de verdade tem no máximo 13 dígitos (55 + DDD + 9 + 8). Acima disso é lixo (LID não resolvido).
