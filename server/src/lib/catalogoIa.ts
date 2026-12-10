@@ -79,7 +79,9 @@ export async function imoveisParaIa(
   let pontuados = lista.map(im => {
     const onde = norm([im.endereco, im.cidade, im.titulo].filter(Boolean).join(' '));
     const noBairro = tokensRegiao.some(t => onde.includes(t));
-    if (im.id === imovelInteresseId) return { im, score: 1000, noBairro: true };
+    // imóvel do anúncio / destaque da reativação: sempre entra, mas sem fingir que fica na região pedida
+    // (10/12: destaque de São José ia marcado como se fosse de Taubaté e a IA disse "aqui em Taubaté")
+    if (im.id === imovelInteresseId) return { im, score: 1000, noBairro: tokensRegiao.length ? noBairro : true };
     if (fin && !norm(im.finalidade).includes(fin)) return null;
     if (tipo && tipoCanonico(im.tipo) !== tipo) return null;
     const preco = Number(im.preco) || 0;
@@ -94,6 +96,9 @@ export async function imoveisParaIa(
   // Cliente disse o bairro e há imóvel nele: a IA só recebe os do bairro (não oferece Pedreira a
   // quem pediu Umarizal). Sem nenhum no bairro, vão os outros, marcados como "fora do bairro pedido".
   if (tokensRegiao.length && pontuados.some(p => p.noBairro)) pontuados = pontuados.filter(p => p.noBairro);
+  // Reativação: cliente falou a cidade/região e não há imóvel lá → não oferece imóvel de outro lugar
+  // (o corretor apresenta as opções); só fica o que é da região pedida.
+  else if (tokensRegiao.length && dados._so_na_regiao) pontuados = [];
   pontuados = pontuados.sort((a, b) => b.score - a.score).slice(0, 3);
 
   return pontuados.map(({ im, noBairro }, i) => ({

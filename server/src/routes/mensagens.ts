@@ -17,8 +17,15 @@ export async function carregarLeadAutorizado(leadId: string, imobiliariaId: stri
   return lead;
 }
 
-/** Mensagem a partir de quando o corretor atual recebeu o lead (v1: created_at >= data_atribuicao). */
-const desdeQuePegou = sql`${mensagensWhatsapp.enviadoEm} >= coalesce(${leads.dataAtribuicao}, ${leads.criadoEm})`;
+/** Mensagem a partir de quando o corretor atual recebeu o lead (v1: created_at >= data_atribuicao).
+ *  Lead que a IA reativou e passou pra roleta: o corretor vê também a conversa da IA (desde que ela
+ *  chamou) — Oka/Vitor 10/12: o card chegava sem a conversa e o corretor não sabia o que já foi dito. */
+const desdeQuePegou = sql`${mensagensWhatsapp.enviadoEm} >= coalesce(case when ${leads.reativacaoStatus} = 'roleta' then least(${leads.reativacaoEm}, ${leads.dataAtribuicao}) end, ${leads.dataAtribuicao}, ${leads.criadoEm})`;
+
+function inicioVisivelDoLead(lead: { dataAtribuicao: Date | null; criadoEm: Date; reativacaoStatus: string | null; reativacaoEm: Date | null }): Date {
+  const base = lead.dataAtribuicao ?? lead.criadoEm;
+  return lead.reativacaoStatus === 'roleta' && lead.reativacaoEm && lead.reativacaoEm < base ? lead.reativacaoEm : base;
+}
 
 export function mensagensRouter(io: SocketServer) {
   const router = Router();
@@ -69,7 +76,7 @@ export function mensagensRouter(io: SocketServer) {
     // só o que aconteceu desde que ele recebeu o lead. Dono e gerente veem tudo.
     const rows = await db.select().from(mensagensWhatsapp)
       .where(and(eq(mensagensWhatsapp.leadId, req.params.leadId),
-        role === 'corretor' ? gte(mensagensWhatsapp.enviadoEm, lead.dataAtribuicao ?? lead.criadoEm) : undefined))
+        role === 'corretor' ? gte(mensagensWhatsapp.enviadoEm, inicioVisivelDoLead(lead)) : undefined))
       .orderBy(asc(mensagensWhatsapp.enviadoEm));
 
     // abrir a conversa marca as recebidas como lidas (o assistente de voz só consulta: ?consulta=1)

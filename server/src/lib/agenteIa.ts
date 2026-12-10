@@ -605,7 +605,7 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     // marcadores internos (_tentou_..., _completo_turno) não são dado do cliente
     const dadosCliente = Object.fromEntries(Object.entries(dadosAtuais).filter(([k]) => !k.startsWith('_')));
     const sugeridos = cfg.consultarImoveis
-      ? await imoveisParaIa(lead.imobiliariaId, { ...dadosCliente, _texto: entrada || '', ...(reativando(lead) ? { _sem_preco_no_texto: '1' } : {}) },
+      ? await imoveisParaIa(lead.imobiliariaId, { ...dadosCliente, _texto: entrada || '', ...(reativando(lead) ? { _sem_preco_no_texto: '1', _so_na_regiao: '1' } : {}) },
         lead.imovelInteresseId ?? (reativando(lead) ? cfg.reativarImovelId : null), cfg.informarPreco)
       : [];
     const payload = {
@@ -726,13 +726,27 @@ async function rodarTurno(io: SocketServer, leadId: string, evento: 'mensagem' |
     // Trava: a IA às vezes OFERECE as fotos ("quer ver?") e já marca pra enviar. Foto só sai se o
     // cliente pediu, ou disse que sim depois de a IA ter oferecido.
     const ultimaDaIa = [...historico].reverse().find(m => m.papel === 'atendente')?.texto || '';
-    const clientePediuFoto = /foto|imagem|image|v[eê]r|mostr|manda|envi/i.test(entrada || '')
-      || (/foto/i.test(ultimaDaIa) && /\b(sim|quero|pode|claro|manda|bora|opa|ok|beleza|gostei|show)\b/i.test(entrada || ''));
+    // Palavra inteira (10/12: "saque aniVERsário" casava com "ver" e as fotos saíram sem o cliente pedir;
+    // depois a IA ofereceu, cliente disse "Sim" e foi tudo de novo).
+    const palavra = (re: string) => new RegExp('(?<!\\p{L})(' + re + ')(?!\\p{L})', 'iu');
+    const clientePediuFoto = palavra('fotos?|imagens?|image|ver|v[eê]|mostr\\p{L}*|mand\\p{L}*|envi\\p{L}*').test(entrada || '')
+      || (/foto/i.test(ultimaDaIa) && palavra('sim|quero|pode|claro|manda|bora|opa|ok|beleza|gostei|show').test(entrada || ''));
     // Reativação: o roteiro do dono manda as fotos por iniciativa da IA ("olha só como fica o apê"),
     // então ali pode sem o cliente pedir — mas só uma vez por conversa (nenhuma imagem enviada ainda).
     const fotoNaReativacao = reativando(lead) && !msgs.some(m => m.direcao === "out" && m.anexoTipo === "imagem");
-    const imFotos = r.enviarFotos && (clientePediuFoto || fotoNaReativacao) && !decisao.startsWith('descartar')
+    const imEscolhido = r.enviarFotos && (clientePediuFoto || fotoNaReativacao) && !decisao.startsWith('descartar')
       ? sugeridos.find(s => s.codigo === r.enviarFotos) : undefined;
+    // Fotos do MESMO imóvel não vão duas vezes (a ficha dele já está na conversa). O "te mando as
+    // fotos 👇" da IA vira "estão aqui em cima".
+    const fotosJaForam = !!imEscolhido && (await db.select({ id: mensagensWhatsapp.id }).from(mensagensWhatsapp)
+      .where(and(eq(mensagensWhatsapp.leadId, leadId), eq(mensagensWhatsapp.direcao, 'out'),
+        eq(mensagensWhatsapp.texto, fichaImovel(imEscolhido, reativando(lead))))).limit(1)).length > 0;
+    const imFotos = fotosJaForam ? undefined : imEscolhido;
+    if (fotosJaForam) {
+      for (let i = 0; i < baloes.length; i++) {
+        if (/\bfotos?\b/i.test(baloes[i]) && /mand|envi|segue|aqui|👇/i.test(baloes[i])) baloes[i] = 'As fotos estão aqui em cima 👆';
+      }
+    }
     const imInteresse = imFotos ?? (r.imovelInteresse ? sugeridos.find(s => s.codigo === r.imovelInteresse) : undefined);
     // Com fotos, a ordem é: 1º balão ("te mando as fotos 👇") → fotos → ficha → o resto (a próxima pergunta).
     const baloesAntes = encerramentoForcado ? (imFotos ? baloes.slice(0, 1) : []) : imFotos ? baloes.slice(0, 1) : baloes;
