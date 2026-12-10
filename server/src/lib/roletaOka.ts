@@ -7,7 +7,7 @@
  *    tiram da roleta até a semana virar;
  *  - SLA: lead novo sem nenhum contato do corretor em 5 min passa pro próximo da fila (até 3 vezes);
  *    depois vai pro bolsão (REBATIDA). */
-import { and, asc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, isNull, lte, notInArray, sql } from 'drizzle-orm';
 import type { Server as SocketServer } from 'socket.io';
 import { db } from '../db/client.js';
 import { perfis, filasAtendimento, leads, colunasKanban, distribuicaoLog, mensagensWhatsapp, plantaoLog, followupExecucoes } from '../db/schema.js';
@@ -84,7 +84,7 @@ export async function entrarNaRoleta(corretorId: string, agora = new Date(), lig
 }
 
 /** Escolhe e trava o próximo da fila da roleta (o 1º elegível vai pro fim). */
-export async function proximoDaFilaOka(roletaId: string, agora = new Date()): Promise<string | null> {
+export async function proximoDaFilaOka(roletaId: string, agora = new Date(), excluir: string[] = []): Promise<string | null> {
   // fora do expediente só recebe quem o dono liberou (até o fim do dia)
   const foraDoExpediente = !expedienteAberto(agora);
   const semana = inicioSemana(agora);
@@ -97,6 +97,7 @@ export async function proximoDaFilaOka(roletaId: string, agora = new Date()): Pr
         eq(perfis.emPlantao, true), eq(perfis.emAlmoco, false), eq(perfis.bloqueado, false), isNull(perfis.removidoEm),
         sql`(${perfis.advertenciaSemanaInicio} is distinct from ${semana} or ${perfis.advertenciasSemana} < 3)`,
         foraDoExpediente ? gt(perfis.plantaoLiberadoAte, agora) : undefined,
+        excluir.length ? notInArray(filasAtendimento.corretorId, excluir) : undefined,
       ))
       .orderBy(asc(filasAtendimento.posicao)).limit(1);
     if (!c) return null;
@@ -194,21 +195,71 @@ export async function estadoRoleta(imobiliariaId: string) {
   return rows.map(r => ({ corretorId: r.id, emAlmoco: r.emAlmoco, advertencias: r.sem === semana ? r.adv : 0 }));
 }
 
-let ultimoRecadastro = 0;
-/** v1 distribuir_recadastros_pendentes (a cada 5 min): quem se cadastrou de novo nos últimos 7 dias e
- *  ficou sem corretor (roleta fechada na hora) entra na roleta assim que ela abre. */
+/** Tolerância da abertura (Oka 10/12): os leads que acumularam com a roleta fechada não vão todos pro
+ *  1º que liga. Nos primeiros 5 min depois do 1º "disponível" do dia, cada corretor online recebe no
+ *  máximo 1; passados os 5 min, o resto é dividido (fila normal) entre quem estiver online. */
+export const TOLERANCIA_ABERTURA_MS = 5 * 60000;
+const entreguesNaTolerancia = new Map<string, { dia: string; corretores: Set<string> }>();
+
+/** Corretores que podem receber agora (mesmas regras do proximoDaFilaOka, sem olhar a roleta). */
+async function disponiveisAgora(imobiliariaId: string, agora: Date): Promise<number> {
+  const semana = inicioSemana(agora);
+  const [r] = await db.select({ n: sql<number>`count(distinct ${perfis.id})` }).from(perfis)
+    .innerJoin(filasAtendimento, eq(filasAtendimento.corretorId, perfis.id))
+    .where(and(
+      eq(perfis.imobiliariaId, imobiliariaId), eq(filasAtendimento.ativoNoTurno, true),
+      eq(perfis.emPlantao, true), eq(perfis.emAlmoco, false), eq(perfis.bloqueado, false), isNull(perfis.removidoEm),
+      sql`(${perfis.advertenciaSemanaInicio} is distinct from ${semana} or ${perfis.advertenciasSemana} < 3)`,
+      expedienteAberto(agora) ? undefined : gt(perfis.plantaoLiberadoAte, agora),
+    ));
+  return Number(r?.n ?? 0);
+}
+
+/** Quando o 1º corretor ligou o "disponível" hoje (Brasília). */
+async function primeiroOnlineDoDia(imobiliariaId: string, agora: Date): Promise<Date | null> {
+  const s = sp(agora);
+  const meiaNoite = new Date(Date.UTC(s.ano, s.mes - 1, s.dia, 3, 0, 0)); // 00:00 em Brasília
+  const [r] = await db.select({ em: sql<string | null>`min(${plantaoLog.criadoEm})` }).from(plantaoLog)
+    .where(and(eq(plantaoLog.imobiliariaId, imobiliariaId), eq(plantaoLog.ligou, true), gt(plantaoLog.criadoEm, meiaNoite)));
+  return r?.em ? new Date(r.em) : null;
+}
+
+/** v1 distribuir_recadastros_pendentes: quem se cadastrou de novo nos últimos 7 dias e ficou sem
+ *  corretor (roleta fechada na hora) entra na roleta assim que ela abre — com a tolerância acima.
+ *  Roda a cada minuto, mas só faz algo se tiver alguém online (antes rodava a madrugada inteira
+ *  gravando "nenhum corretor disponível" no histórico a cada 5 min). */
 export async function distribuirRecadastrosPendentes(io: SocketServer, agora = new Date()) {
-  if (+agora - ultimoRecadastro < 5 * 60000 || !expedienteAberto(agora)) return;
-  ultimoRecadastro = +agora;
+  if (!expedienteAberto(agora)) return;
   const pendentes = await db.select({ id: leads.id, imobiliariaId: leads.imobiliariaId }).from(leads).where(and(
     isNull(leads.corretorId), gt(leads.recadastroEm, new Date(+agora - 7 * 86400000)), eq(leads.descartePendenteAprovacao, false),
     sql`coalesce(${leads.motivoDescarte}, '') !~ '^(Descadastrar|Já Comprou|Contato Errado)'`,
     sql`(${leads.descartadoEm} is null or ${leads.descartadoEm} < ${leads.recadastroEm})`,
     sql`coalesce(${leads.iaStatus}::text, '') <> 'atendendo'`,
   )).orderBy(asc(leads.recadastroEm));
+  if (!pendentes.length) return;
   const { distribuirLead } = await import('./roleta.js');
-  for (const p of pendentes) {
-    const quem = await distribuirLead(io, p.imobiliariaId, p.id);
-    if (quem) registrarEvento(p.imobiliariaId, p.id, 'roleta', 'Lead se cadastrou de novo fora do horário da roleta e foi entregue assim que ela abriu', 'Roleta');
+  const porImob = new Map<string, string[]>();
+  for (const p of pendentes) porImob.set(p.imobiliariaId, [...(porImob.get(p.imobiliariaId) ?? []), p.id]);
+  const s = sp(agora);
+  const dia = `${s.ano}-${s.mes}-${s.dia}`;
+  for (const [imobiliariaId, ids] of porImob) {
+    // ninguém online: fica onde está, sem mexer no lead nem gravar evento
+    const online = await disponiveisAgora(imobiliariaId, agora);
+    if (!online) continue;
+    const primeiro = await primeiroOnlineDoDia(imobiliariaId, agora);
+    const naTolerancia = !!primeiro && +agora - +primeiro < TOLERANCIA_ABERTURA_MS;
+    let ent = entreguesNaTolerancia.get(imobiliariaId);
+    if (!ent || ent.dia !== dia) { ent = { dia, corretores: new Set() }; entreguesNaTolerancia.set(imobiliariaId, ent); }
+    for (const id of ids) {
+      // na tolerância: no máximo 1 por corretor online (quem já recebeu espera os 5 min)
+      if (naTolerancia && ent.corretores.size >= online) break;
+      // semBolsao: sem ninguém agora o lead fica onde está (sem evento repetido no histórico)
+      const quem = await distribuirLead(io, imobiliariaId, id, { semBolsao: true, excluir: naTolerancia ? [...ent.corretores] : [] });
+      if (!quem) break; // ninguém mais disponível agora
+      if (naTolerancia) ent.corretores.add(quem);
+      registrarEvento(imobiliariaId, id, 'roleta', naTolerancia
+        ? 'Lead se cadastrou de novo fora do horário da roleta — entregue na abertura (1 por corretor nos primeiros 5 min)'
+        : 'Lead se cadastrou de novo fora do horário da roleta e foi entregue assim que ela abriu', 'Roleta');
+    }
   }
 }

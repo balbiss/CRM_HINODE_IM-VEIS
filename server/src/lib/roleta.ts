@@ -157,7 +157,7 @@ async function atribuirPelaFilaFixa(roleta: Roleta, leadId: string): Promise<{ c
 
 /** Distribui UM lead pro próximo corretor da roleta que o recebe (o que está em plantão e faz
  *  mais tempo que não recebe um lead DESSA roleta). Retorna o corretorId, ou null. */
-export async function distribuirLead(io: SocketServer, imobiliariaId: string, leadId: string, opts: { semBolsao?: boolean } = {}): Promise<string | null> {
+export async function distribuirLead(io: SocketServer, imobiliariaId: string, leadId: string, opts: { semBolsao?: boolean; excluir?: string[] } = {}): Promise<string | null> {
   const [dados] = await db.select({
     canal: leads.canal, finalidade: leads.finalidade, sessaoWhatsappId: leads.sessaoWhatsappId, corretorId: leads.corretorId,
     iaStatus: leads.iaStatus, importacaoPendente: leads.importacaoPendente,
@@ -187,7 +187,7 @@ export async function distribuirLead(io: SocketServer, imobiliariaId: string, le
   } else {
     // Regras da v1: 1º da fila que está disponível (fora do almoço, sem 3 advertências, no turno, dentro
     // do expediente) recebe e vai pro fim. Ninguém disponível → o lead vai pro bolsão (REBATIDA).
-    const proximo = await proximoDaFilaOka(roleta.id);
+    const proximo = await proximoDaFilaOka(roleta.id, new Date(), opts.excluir ?? []);
     if (!proximo) {
       // botão "Distribuir pela roleta" (dono): ninguém disponível → o lead fica onde está, em Leads Novos
       if (opts.semBolsao) return null;
