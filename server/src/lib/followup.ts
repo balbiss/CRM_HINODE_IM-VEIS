@@ -290,11 +290,17 @@ export async function dispararGatilhoLeadNovo(io: SocketServer, imobiliariaId: s
       fluxoId = f?.id ?? null;
     }
     if (!fluxoId) {
-      const [f] = await db.select({ id: followupFluxos.id }).from(followupFluxos).where(and(
+      // Oka 13/12: o corretor pode ter VÁRIOS "Geral" (versões 1 a 5 do mesmo roteiro) → rodízio:
+      // vai o que foi iniciado há mais tempo (nunca usado primeiro), assim cada lead novo pega uma versão.
+      const gerais = await db.select({
+        id: followupFluxos.id,
+        ultimo: sql<string | null>`(select max(e.iniciado_em) from followup_execucoes e where e.fluxo_id = ${followupFluxos.id} and e.iniciado_por is distinct from 'manual')`,
+      }).from(followupFluxos).where(and(
         eq(followupFluxos.corretorId, corretorId), eq(followupFluxos.ativo, true),
         eq(followupFluxos.disparaEmLeadNovo, true), isNull(followupFluxos.arquivadoEm),
-      )).limit(1);
-      fluxoId = f?.id ?? null;
+      ));
+      gerais.sort((a, b) => (a.ultimo ? +new Date(a.ultimo) : 0) - (b.ultimo ? +new Date(b.ultimo) : 0) || Math.random() - 0.5);
+      fluxoId = gerais[0]?.id ?? null;
     }
     if (!fluxoId) return;
     await iniciarFollowup(io, { leadId, fluxoId, imobiliariaId, corretorId, automatico: true });

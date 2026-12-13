@@ -118,11 +118,7 @@ export function followupRouter(io: SocketServer) {
     if (arquivado === true) Object.assign(set, { arquivadoEm: new Date(), ativo: false, disparaEmLeadNovo: false });
     if (arquivado === false) Object.assign(set, { arquivadoEm: null, ativo: false });
 
-    // Só um fluxo "Geral" por corretor.
-    if (set.disparaEmLeadNovo && alvo.corretorId) {
-      await db.update(followupFluxos).set({ disparaEmLeadNovo: false })
-        .where(and(eq(followupFluxos.corretorId, alvo.corretorId), ne(followupFluxos.id, alvo.id)));
-    }
+    // Oka 13/12: pode ter vários "Geral" por corretor — o motor faz rodízio entre eles (lib/followup.ts).
     const [row] = await db.update(followupFluxos).set(set).where(eq(followupFluxos.id, alvo.id)).returning();
     io.to('imobiliaria:' + req.auth!.imobiliariaId).emit('followup:mudou', {});
     res.json((await comPassos([row]))[0]);

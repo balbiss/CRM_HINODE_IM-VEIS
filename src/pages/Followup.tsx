@@ -310,7 +310,7 @@ export default function Followup() {
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 14 }}>
                     <input type="checkbox" checked={rasc.disparaEmLeadNovo} onChange={e => patch({ disparaEmLeadNovo: e.target.checked })} />
                     <strong>Geral</strong> — entra sozinho em todo lead que o corretor receber (roleta ou transferência)
-                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>(só um Geral por corretor; lead cadastrado à mão não entra sozinho)</span>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>(pode marcar várias versões como Geral: cada lead novo recebe uma, em rodízio; lead cadastrado à mão não entra sozinho)</span>
                   </label>
 
                   <p style={fieldLabel}>Quando a régua terminar</p>

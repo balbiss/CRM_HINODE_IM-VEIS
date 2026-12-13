@@ -448,6 +448,28 @@ export async function processarMensagem(io: SocketServer, sessao: typeof sessoes
   // WhatsApp de corretor/gerente/dono: quem escreve e não é lead de ninguém vira card na carteira de
   // quem conectou o número, sem roleta — igual a campanha de WhatsApp da v1 (pedido do dono 11-03).
   // Número marcado como pessoal segue ignorado (acima).
+  // Oka 13/12 (Andrea): lead SEM corretor (Rebatida/descartado) que volta escrevendo no WhatsApp de um
+  // corretor (campanha de WhatsApp) = cadastrou de novo → selo "Cadastrou de novo", volta pro Lead Novo e
+  // fica com quem recebeu a mensagem. Descadastrar/Já comprou/Contato errado e IA atendendo seguem como antes.
+  if (lead && espelhoDeCorretor && !fromMe && !lead.corretorId && lead.iaStatus !== 'atendendo'
+    && !lead.descartePendenteAprovacao && !/^Descadastrar|^Já Comprou|^Contato Errado/.test(lead.motivoDescarte ?? '')) {
+    const [colNova] = await db.select({ id: colunasKanban.id }).from(colunasKanban)
+      .where(and(eq(colunasKanban.imobiliariaId, sessao.imobiliariaId), eq(colunasKanban.slug, 'novo'))).limit(1);
+    const agora = new Date();
+    const [voltou] = await db.update(leads).set({
+      corretorId: sessao.corretorId!, colunaId: colNova?.id ?? lead.colunaId, entrouNaColunaEm: agora,
+      dataAtribuicao: agora, ultimaAcaoEm: agora, segundoCadastro: true, recadastroEm: agora, recadastroOrigem: 'WhatsApp',
+      motivoDescarte: null, descartadoEm: null, descartadoPor: null, sessaoWhatsappId: sessao.id,
+    }).where(and(eq(leads.id, lead.id), isNull(leads.corretorId))).returning();
+    if (voltou) {
+      const [corr] = await db.select({ nome: perfis.nome }).from(perfis).where(eq(perfis.id, sessao.corretorId!)).limit(1);
+      registrarEvento(sessao.imobiliariaId, voltou.id, 'recadastro',
+        'Cadastrou de novo pelo WhatsApp (mandou mensagem pro número de ' + (corr?.nome ?? 'corretor') + ') — voltou pro Lead Novo com ' + (corr?.nome ?? 'o corretor'), voltou.nome);
+      io.to('imobiliaria:' + sessao.imobiliariaId).emit('lead:updated', voltou);
+      await notificar({ perfilId: sessao.corretorId!, leadId: voltou.id, tipo: 'lead_novo_atribuido', titulo: 'Lead voltou pelo WhatsApp: ' + (voltou.nome || voltou.telefone), texto: 'Estava no bolsão e cadastrou de novo — o card voltou pro Lead Novo com você.' });
+      lead = voltou;
+    }
+  }
   if (lead && espelhoDeCorretor && !fromMe && lead.corretorId !== sessao.corretorId) {
     // v1 "possível duplicidade": quem escreveu já é lead de OUTRO corretor (ou está sem dono / rebatida)
     // → a conversa fica no card que já existe e dono e gerente decidem se transferem. Um aviso por lead por dia.
