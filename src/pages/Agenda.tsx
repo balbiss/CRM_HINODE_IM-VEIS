@@ -210,7 +210,7 @@ export default function Agenda() {
 
       {aba === 'tarefas' ? (
         <>
-          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder='Buscar por nome ou telefone…'
+          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder='Buscar por nome, telefone ou e-mail…'
             style={{ ...inp, width: '100%', maxWidth: 420, boxSizing: 'border-box', marginBottom: 14 }} />
           {bloco('Atrasadas', atrasadas, '#DC2626')}
           {bloco('A fazer hoje', deHoje.sort(ordemDia), 'var(--terra)', false)}

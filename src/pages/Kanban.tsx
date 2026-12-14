@@ -207,7 +207,7 @@ export default function Kanban() {
             className="kb-search"
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Buscar por nome ou telefone…"
+            placeholder="Buscar por nome, telefone ou e-mail…"
             style={{ padding: '9px 12px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--card)', fontSize: 13, width: 200 }}
           />
           <div className="kb-toolbar-row" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

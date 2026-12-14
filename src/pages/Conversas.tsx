@@ -123,7 +123,7 @@ export default function Conversas() {
               <h1 style={{ fontFamily: 'Newsreader,serif', fontWeight: 400, fontSize: 21, margin: 0 }}>Conversas</h1>
               <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{convBase.length}</span>
             </div>
-            <input value={convQuery} onChange={e => setConvQuery(e.target.value)} placeholder="Buscar por nome ou telefone…" style={{ width: '100%', padding: '9px 12px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--bg)', fontSize: 13, boxSizing: 'border-box' }} />
+            <input value={convQuery} onChange={e => setConvQuery(e.target.value)} placeholder="Buscar por nome, telefone ou e-mail…" style={{ width: '100%', padding: '9px 12px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--bg)', fontSize: 13, boxSizing: 'border-box' }} />
             {isManager && (
               <select value={convCorretor} onChange={e => setConvCorretor(e.target.value)} style={{ width: '100%', padding: '9px 12px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--bg)', fontSize: 13, boxSizing: 'border-box' }}>
                 <option>Todos os corretores</option>

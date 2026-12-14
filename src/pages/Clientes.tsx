@@ -31,7 +31,7 @@ export default function Clientes() {
           <h1 style={{ fontFamily: 'Newsreader,serif', fontWeight: 400, fontSize: 24, margin: 0, lineHeight: 1.2 }}>Clientes</h1>
         </div>
         <div className="page-toolbar" style={{ display: 'flex', gap: 8 }}>
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar por nome ou telefone…" style={{ padding: '9px 12px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--card)', fontSize: 13, width: 220 }} />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar por nome, telefone ou e-mail…" style={{ padding: '9px 12px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--card)', fontSize: 13, width: 220 }} />
           <button onClick={() => setImportOpen(true)} style={{ padding: '9px 14px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--card)', fontSize: 13, fontWeight: 600 }}>Importar clientes</button>
         </div>
       </div>

@@ -52,7 +52,7 @@ export function Topbar() {
           onChange={e => setQuery(e.target.value)}
           onFocus={() => setSearchFocused(true)}
           onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
-          placeholder="Buscar leads por nome ou telefone…"
+          placeholder="Buscar leads por nome, telefone ou e-mail…"
           style={{ width: '100%', padding: '9px 12px 9px 34px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--bg)', fontSize: 13.5 }}
         />
         <span style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', width: 11, height: 11, border: '1.4px solid var(--muted)', borderRadius: '50%' }} />

@@ -105,15 +105,18 @@ export function notaBuscaNome(nome: string, q: string): number {
 /** Busca de lead por nome OU telefone — principal e alternativo (dono 16/11: "quando pesquiso pelo
  *  segundo número não localiza"). Número pode vir com ( ) - espaço ou +55. Nome sem ligar pra acento e
  *  por proximidade (dono 25/11). */
-export function casaBuscaLead(l: { nome: string; tel: string; telefoneAlternativo?: string | null }, q: string): boolean {
+export function casaBuscaLead(l: { nome: string; tel: string; telefoneAlternativo?: string | null; email?: string | null }, q: string): boolean {
   return notaBuscaLead(l, q) > 0;
 }
 
 /** Igual casaBuscaLead, mas com nota (pra ordenar: telefone/trecho igual primeiro, parecido por último). */
-export function notaBuscaLead(l: { nome: string; tel: string; telefoneAlternativo?: string | null }, q: string): number {
+export function notaBuscaLead(l: { nome: string; tel: string; telefoneAlternativo?: string | null; email?: string | null }, q: string): number {
   if (!q) return 3;
   const nota = notaBuscaNome(l.nome || '', q);
   if (nota) return nota;
+  // Oka 14/12: busca também pelo e-mail (a planilha do anúncio vem com e-mail)
+  const qm = q.trim().toLowerCase();
+  if (qm.length >= 3 && /[a-z@]/.test(qm) && (l.email || '').toLowerCase().includes(qm)) return 3;
   let d = q.replace(/\D/g, '');
   if (d.length < 3) return 0;
   if (d.length >= 12 && d.startsWith('55')) d = d.slice(2);
@@ -122,7 +125,7 @@ export function notaBuscaLead(l: { nome: string; tel: string; telefoneAlternativ
 
 /** Filtra uma lista de leads pela busca mantendo a ordem da tela. A busca por proximidade (erro de
  *  digitação) só entra quando nenhum lead bate de verdade — assim "maria" não enche a tela de "Mario". */
-export function filtrarBuscaLeads<T extends { nome: string; tel: string; telefoneAlternativo?: string | null }>(lista: T[], q: string): T[] {
+export function filtrarBuscaLeads<T extends { nome: string; tel: string; telefoneAlternativo?: string | null; email?: string | null }>(lista: T[], q: string): T[] {
   if (!q.trim()) return lista;
   const notas = lista.map(l => notaBuscaLead(l, q));
   const forte = notas.some(n => n >= 2);
